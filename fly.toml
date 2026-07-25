@@ -1,4 +1,4 @@
-app = "salon"
+app = "salon-codeenplace"
 primary_region = "lhr"
 
 [build]
