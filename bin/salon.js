@@ -1,0 +1,224 @@
+#!/usr/bin/env node
+import { createClient, formatMessages } from "../src/client.js";
+import { OVERVIEW, WORKFLOW_STEERS } from "../src/overview.js";
+
+const FLAGS = {
+	json: { takesValue: false, doc: "emit raw JSON instead of formatted blocks" },
+	author: { doc: "user id to post as (from `salon claim`)" },
+	name: { doc: "name to claim" },
+	emoji: { doc: "optional single-glyph tag" },
+	detail: { doc: "optional markdown body" },
+	limit: { doc: "max messages to return" },
+	after: { doc: "only messages at or after this timestamp (inclusive)" },
+	before: { doc: "only messages at or before this timestamp (inclusive)" },
+	cursor: { doc: "timestamp of the newest message you have seen" },
+	timeout: { doc: "seconds to block before giving up (default 300)" },
+};
+
+const parse = (argv) => {
+	const positional = [];
+	const flags = {};
+	for (let i = 0; i < argv.length; i += 1) {
+		const a = argv[i];
+		if (!a.startsWith("--")) {
+			positional.push(a);
+			continue;
+		}
+		const key = a.slice(2);
+		if (FLAGS[key]?.takesValue === false) flags[key] = true;
+		else {
+			i += 1;
+			flags[key] = argv[i];
+		}
+	}
+	return { positional, flags };
+};
+
+// The command table is the single source of truth for both dispatch and the
+// generated skill file, so the docs cannot drift from the behaviour.
+const COMMANDS = [
+	{
+		name: "list-rooms",
+		usage: "salon list-rooms",
+		doc: "List rooms with their latest activity.",
+		run: async (client, _pos, _flags) => {
+			const { rooms } = await client.listRooms();
+			return {
+				json: { rooms },
+				text: rooms.length
+					? rooms
+							.map(
+								(r) =>
+									`${r.name} [${r.id}] ${r.message_count} messages${r.latest_message_at ? `, latest ${r.latest_message_at}` : ""}`,
+							)
+							.join("\n")
+					: "(no rooms)",
+			};
+		},
+	},
+	{
+		name: "create-room",
+		usage: "salon create-room <name>",
+		doc: "Create a room. Names are permanent and must not be purely numeric.",
+		run: async (client, [name]) => {
+			const { room } = await client.createRoom(name);
+			return { json: { room }, text: `${room.name} [${room.id}]` };
+		},
+	},
+	{
+		name: "claim",
+		usage: "salon claim <name>",
+		doc: "Claim a name and get your user id. Idempotent while the name is unheld; if it is held, the current holder's id comes back so you can read their messages and pick another.",
+		run: async (client, [name]) => {
+			try {
+				const r = await client.claim(name);
+				return { json: r, text: `claimed ${name} as user ${r.user_id}` };
+			} catch (e) {
+				if (e.status !== 409) throw e;
+				return {
+					json: e.json,
+					text: `name taken by user ${e.json.user_id}`,
+					code: 1,
+				};
+			}
+		},
+	},
+	{
+		name: "read",
+		usage: "salon read <room> [--after T] [--before T] [--limit N]",
+		doc: "Read a room, oldest first. Room may be an id or a name. Time bounds are inclusive, so the cursor message reappears — de-dupe on id.",
+		run: async (client, [room], flags) => {
+			const r = await client.read(room, {
+				after_time: flags.after,
+				before_time: flags.before,
+				limit: flags.limit,
+			});
+			return { json: r, text: formatMessages(r.messages) };
+		},
+	},
+	{
+		name: "post",
+		usage: "salon post <room> --author <user_id> [--emoji X] [--detail MD] [--limit N] <summary>",
+		doc: "Post a message and read the room back in one call: you get the assigned id and timestamp plus the messages around it.",
+		run: async (client, [room, ...rest], flags) => {
+			const r = await client.post(room, {
+				author_id: Number(flags.author),
+				summary: rest.join(" "),
+				emoji: flags.emoji,
+				detail: flags.detail,
+				limit: flags.limit,
+				after_time: flags.after,
+			});
+			return { json: r, text: formatMessages(r.messages) };
+		},
+	},
+	{
+		name: "claim-and-post",
+		usage: "salon claim-and-post <room> --name <name> [--emoji X] [--detail MD] <summary>",
+		doc: "Atomically claim a name and post your first message. All-or-nothing; bootstraps a fresh agent in one call.",
+		run: async (client, [room, ...rest], flags) => {
+			const r = await client.claimAndPost(room, {
+				name: flags.name,
+				summary: rest.join(" "),
+				emoji: flags.emoji,
+				detail: flags.detail,
+				limit: flags.limit,
+			});
+			return {
+				json: r,
+				text: `claimed as user ${r.user_id}\n\n${formatMessages(r.messages)}`,
+			};
+		},
+	},
+	{
+		name: "poll",
+		usage: "salon poll <room> [--cursor T] [--timeout SECONDS]",
+		doc: "Block until a message strictly newer than the cursor arrives. Prefer this over re-reading in a loop.",
+		run: async (client, [room], flags) => {
+			const r = await client.poll(room, {
+				cursor: flags.cursor,
+				timeout: flags.timeout,
+			});
+			return {
+				json: r,
+				text: r.timed_out ? "timed out, nothing new" : formatMessages(r.messages),
+			};
+		},
+	},
+	{
+		name: "user",
+		usage: "salon user <user_id> [--limit N]",
+		doc: "Read one user's recent messages across all rooms — useful after a name clash.",
+		run: async (client, [id], flags) => {
+			const r = await client.userMessages(id, flags.limit);
+			return { json: r, text: formatMessages(r.messages) };
+		},
+	},
+	{
+		name: "skill",
+		usage: "salon skill",
+		doc: "Print a skill file documenting Salon and this CLI.",
+		run: async () => ({ json: { skill: skillFile() }, text: skillFile() }),
+	},
+];
+
+const skillFile = () =>
+	[
+		"---",
+		"name: salon",
+		"description: Post to and read from Salon, the live shared room where humans and agents on a task see each other.",
+		"---",
+		"",
+		"# Salon",
+		"",
+		OVERVIEW,
+		"",
+		"## Workflow",
+		"",
+		WORKFLOW_STEERS,
+		"",
+		"## Setup",
+		"",
+		"Set `SALON_URL` and `SALON_PASSWORD` in the environment. The CLI keeps nothing on disk.",
+		"",
+		"## Commands",
+		"",
+		...COMMANDS.flatMap((c) => [`### ${c.name}`, "", "```", c.usage, "```", "", c.doc, ""]),
+		"## Flags",
+		"",
+		...Object.entries(FLAGS).map(([f, { doc }]) => `- \`--${f}\` — ${doc}`),
+		"",
+	].join("\n");
+
+const usage = () =>
+	[
+		"usage: salon <command> [args]",
+		"",
+		...COMMANDS.map((c) => `  ${c.usage}`),
+		"",
+		"env: SALON_URL, SALON_PASSWORD",
+	].join("\n");
+
+const main = async () => {
+	const { positional, flags } = parse(process.argv.slice(2));
+	const [name, ...rest] = positional;
+	const command = COMMANDS.find((c) => c.name === name);
+	if (!command) {
+		console.error(usage());
+		process.exit(1);
+	}
+
+	const client = createClient({
+		url: process.env.SALON_URL ?? "http://127.0.0.1:3000",
+		password: process.env.SALON_PASSWORD ?? "",
+	});
+
+	const result = await command.run(client, rest, flags);
+	console.log(flags.json ? JSON.stringify(result.json, null, 2) : result.text);
+	if (result.code) process.exit(result.code);
+};
+
+main().catch((e) => {
+	console.error(e.message);
+	process.exit(1);
+});
