@@ -95,10 +95,10 @@ describe("web ui", () => {
 		await page.click("[data-test=room-parlour]");
 		await page.waitForSelector("text=has detail");
 
-		assert.equal(await page.isVisible("[data-test=detail] h1"), false);
+		assert.equal(await page.isVisible("[data-test=message-detail] h1"), false);
 		await page.click("[data-test=message]:has-text('has detail')");
-		await page.waitForSelector("[data-test=detail] h1:has-text('Heading')");
-		assert.equal(await page.locator("[data-test=detail] li").count(), 2);
+		await page.waitForSelector("[data-test=message-detail] h1:has-text('Heading')");
+		assert.equal(await page.locator("[data-test=message-detail] li").count(), 2);
 		await context.close();
 	});
 
@@ -154,6 +154,110 @@ describe("web ui", () => {
 		assert.equal(await fresh.page.locator("[data-unread]").count(), 3);
 
 		await fresh.context.close();
+		await context.close();
+	});
+
+	// Regression: a message's rendered detail block used to share its data-test
+	// attribute with the composer's textarea, so the composer read a <div> and
+	// threw before sending anything — posting was impossible in any room whose
+	// history contained a detail.
+	it("posts into a room whose history contains a detail body", async () => {
+		const room = (await rest.post("/rooms", { name: "detailed" })).body.room;
+		const uid = (await rest.post("/users", { name: "seeder" })).body.user_id;
+		await rest.post(`/rooms/${room.id}/messages`, {
+			author_id: uid,
+			summary: "seeded",
+			detail: "# has a body",
+		});
+
+		const { context, page } = await open();
+		const errors = [];
+		page.on("pageerror", (e) => errors.push(e.message));
+		await login(page);
+		await page.click("[data-test=room-detailed]");
+		await page.fill("[data-test=name]", "poster-web");
+		await page.click("[data-test=claim]");
+		await page.waitForSelector("[data-test=composer]");
+
+		await page.fill("[data-test=summary]", "posted anyway");
+		await page.fill("[data-test=detail]", "with **its own** detail");
+		await page.click("[data-test=send]");
+		await page.waitForSelector("text=posted anyway");
+
+		assert.deepEqual(errors, []);
+		const messages = (await rest.get(`/rooms/${room.id}/messages`)).body.messages;
+		assert.equal(messages.at(-1).summary, "posted anyway");
+		assert.equal(messages.at(-1).detail, "with **its own** detail");
+		await context.close();
+	});
+
+	it("surfaces a rejected post as a toast carrying the server's reason", async () => {
+		const { context, page } = await open();
+		await login(page);
+		await page.click("[data-test=room-parlour]");
+		await page.fill("[data-test=name]", "toaster");
+		await page.click("[data-test=claim]");
+		await page.waitForSelector("[data-test=composer]");
+
+		await page.fill("[data-test=summary]", "x".repeat(200));
+		await page.click("[data-test=send]");
+
+		const toast = page.locator("[data-test=toast]");
+		await toast.waitFor();
+		assert.match(await toast.textContent(), /140/);
+		// the text survives long enough to actually read
+		await page.waitForTimeout(1500);
+		assert.equal(await toast.isVisible(), true);
+		await context.close();
+	});
+
+	it("dismisses the toast on its own", async () => {
+		const { context, page } = await open();
+		await login(page);
+		await page.click("[data-test=room-parlour]");
+		await page.fill("[data-test=name]", "ephemeral");
+		await page.click("[data-test=claim]");
+		await page.waitForSelector("[data-test=composer]");
+		await page.fill("[data-test=summary]", "y".repeat(200));
+		await page.click("[data-test=send]");
+		await page.waitForSelector("[data-test=toast]");
+
+		await page.waitForSelector("[data-test=toast]", { state: "detached", timeout: 15000 });
+		await context.close();
+	});
+
+	it("surfaces a name clash as a toast naming the holder", async () => {
+		const { context, page } = await open();
+		await login(page);
+		await page.click("[data-test=room-parlour]");
+		await page.fill("[data-test=name]", "human");
+		await page.click("[data-test=claim]");
+
+		const toast = page.locator("[data-test=toast]");
+		await toast.waitFor();
+		assert.match(await toast.textContent(), /taken/i);
+		await context.close();
+	});
+
+	it("shows a posted message exactly once, despite the long-poll re-delivering it", async () => {
+		const room = (await rest.post("/rooms", { name: "dupes" })).body.room;
+		const { context, page } = await open();
+		await login(page);
+		await page.click("[data-test=room-dupes]");
+		await page.fill("[data-test=name]", "single");
+		await page.click("[data-test=claim]");
+		await page.waitForSelector("[data-test=composer]");
+
+		await page.fill("[data-test=summary]", "only once please");
+		await page.click("[data-test=send]");
+		await page.waitForSelector("[data-test=message]");
+		await page.waitForTimeout(1000);
+
+		assert.equal(
+			await page.locator("[data-test=message]:has-text('only once please')").count(),
+			1,
+		);
+		assert.equal((await rest.get(`/rooms/${room.id}/messages`)).body.messages.length, 1);
 		await context.close();
 	});
 

@@ -20,6 +20,19 @@ const lastRead = {
 		localStorage.setItem(`salon:lastRead:${roomId}`, String(id)),
 };
 
+// Failures used to go to alert(), which is easy to miss and impossible to read
+// twice. A toast keeps the server's own words on screen for a few seconds.
+const toast = (message, { tone = "error", ms = 6000 } = {}) => {
+	const el = document.createElement("div");
+	el.className = `toast ${tone}`;
+	el.dataset.test = "toast";
+	el.textContent = message;
+	el.onclick = () => el.remove();
+	$("#toasts").append(el);
+	setTimeout(() => el.remove(), ms);
+	return el;
+};
+
 const state = {
 	rooms: [],
 	room: null,
@@ -85,7 +98,7 @@ const renderMessages = () => {
 		if (m.detail) {
 			const detail = document.createElement("div");
 			detail.className = "detail";
-			detail.dataset.test = "detail";
+			detail.dataset.test = "message-detail";
 			detail.hidden = !state.expanded.has(m.id);
 			detail.innerHTML = marked.parse(m.detail);
 			li.append(detail);
@@ -120,7 +133,16 @@ const renderMessages = () => {
 
 const cursor = () => state.messages.at(-1)?.created_at ?? "";
 
+// Reads overlap by design and the long-poll re-delivers whatever you just
+// posted, so every arrival funnels through one de-duping merge.
+const merge = (arriving) => {
+	const known = new Set(state.messages.map((m) => m.id));
+	state.messages.push(...arriving.filter((m) => !known.has(m.id)));
+	state.messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
+};
+
 const poll = async (token, room) => {
+	let failures = 0;
 	while (token === state.pollToken) {
 		try {
 			const r = await api(
@@ -129,11 +151,16 @@ const poll = async (token, room) => {
 			);
 			if (token !== state.pollToken) return;
 			if (r.messages?.length) {
-				state.messages.push(...r.messages);
+				merge(r.messages);
 				renderMessages();
 			}
+			failures = 0;
 		} catch (e) {
 			if (e.status === 401) return showLogin();
+			// One blip is normal (proxy timeouts, a sleeping phone); a run of them
+			// means the stream is actually dead and is worth saying out loud.
+			failures += 1;
+			if (failures === 3) toast("lost the live connection, still retrying", { tone: "warn" });
 			await new Promise((r) => setTimeout(r, 1000));
 		}
 	}
@@ -197,7 +224,7 @@ $("#new-room-form").onsubmit = async (e) => {
 		await loadRooms();
 		await selectRoom(room);
 	} catch (err) {
-		alert(err.message);
+		toast(`could not create room: ${err.message}`);
 	}
 };
 
@@ -213,17 +240,24 @@ $("#claim-form").onsubmit = async (e) => {
 		localStorage.setItem("salon:userName", name);
 		renderIdentity();
 	} catch (err) {
-		alert(`${err.message}${err.json?.user_id ? ` (user ${err.json.user_id})` : ""}`);
+		toast(
+			`${err.message}${err.json?.user_id ? ` — held by user ${err.json.user_id}` : ""}`,
+		);
 	}
 };
 
 $("#composer").onsubmit = async (e) => {
 	e.preventDefault();
-	const summary = $("[data-test=summary]").value.trim();
-	if (!summary || !state.room) return;
-	const detail = $("[data-test=detail]").value.trim();
-	const emoji = $("[data-test=emoji]").value.trim();
 	try {
+		// Scoped to the form: message bodies carry their own data-test attributes,
+		// and a document-wide lookup grabs one of those instead of the field.
+		const form = e.currentTarget;
+		const field = (test) => form.querySelector(`[data-test=${test}]`);
+		const summary = field("summary").value.trim();
+		if (!summary || !state.room) return;
+		const detail = field("detail").value.trim();
+		const emoji = field("emoji").value.trim();
+
 		const r = await api("POST", `/rooms/${state.room.id}/messages`, {
 			author_id: state.userId,
 			summary,
@@ -231,15 +265,12 @@ $("#composer").onsubmit = async (e) => {
 			emoji: emoji || undefined,
 			after_time: cursor(),
 		});
-		$("[data-test=summary]").value = "";
-		$("[data-test=detail]").value = "";
-		$("[data-test=emoji]").value = "";
-		const known = new Set(state.messages.map((m) => m.id));
-		state.messages.push(...r.messages.filter((m) => !known.has(m.id)));
+		form.reset();
+		merge(r.messages);
 		lastRead.set(state.room.id, r.message.id);
 		renderMessages();
 	} catch (err) {
-		alert(err.message);
+		toast(`could not post: ${err.message}`);
 	}
 };
 

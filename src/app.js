@@ -29,6 +29,16 @@ export const createApp = ({
 	app.use(express.json({ limit: "1mb" }));
 	app.use(cookieParser());
 
+	// Only failures get logged: a healthy salon should be silent, so anything in
+	// `fly logs` is something that actually went wrong.
+	app.use((req, res, next) => {
+		res.on("finish", () => {
+			if (res.statusCode >= 400)
+				console.error(`${res.statusCode} ${req.method} ${req.path}`);
+		});
+		next();
+	});
+
 	app.post("/session", (req, res) => {
 		if (!checkPassword(req.body?.password, password))
 			return res.status(401).json({ error: "unauthorized" });
