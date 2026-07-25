@@ -41,6 +41,17 @@ export const createApp = ({
 		res.json({ ok: true });
 	});
 
+	// The shell (landing page, app JS, service worker) is inert static assets and
+	// must be reachable to *offer* the password prompt; every data route below
+	// this line is authed.
+	app.use(express.static(new URL("../public", import.meta.url).pathname));
+	app.use(
+		"/vendor/marked.js",
+		express.static(
+			new URL("../node_modules/marked/lib/marked.esm.js", import.meta.url).pathname,
+		),
+	);
+
 	app.use(requireAuth(password));
 
 	app.get("/rooms", (_req, res) => res.json({ rooms: listRooms(db) }));

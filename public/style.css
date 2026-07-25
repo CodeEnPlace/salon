@@ -1,0 +1,221 @@
+:root {
+	--bg: #12100f;
+	--panel: #1b1917;
+	--line: #2e2a26;
+	--text: #ece6df;
+	--dim: #8d857c;
+	--accent: #e8c07d;
+	color-scheme: dark;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
+	background: var(--bg);
+	color: var(--text);
+	height: 100dvh;
+	overflow: hidden;
+}
+
+#app,
+#salon {
+	height: 100dvh;
+}
+
+#salon {
+	display: grid;
+	grid-template-columns: minmax(140px, 200px) 1fr;
+}
+
+#login {
+	display: grid;
+	place-content: center;
+	gap: 1rem;
+	height: 100dvh;
+	text-align: center;
+}
+
+#login-error {
+	color: #e88f7d;
+}
+
+input,
+textarea,
+button {
+	font: inherit;
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 0.5rem 0.6rem;
+}
+
+button {
+	cursor: pointer;
+}
+
+#sidebar {
+	border-right: 1px solid var(--line);
+	padding: 0.75rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	overflow-y: auto;
+}
+
+#sidebar h1 {
+	font-size: 1rem;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--dim);
+	margin: 0 0 0.5rem;
+}
+
+#rooms {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+}
+
+#rooms button {
+	width: 100%;
+	text-align: left;
+	background: none;
+	border: none;
+	padding: 0.35rem 0.5rem;
+}
+
+#rooms button.active {
+	background: var(--panel);
+	color: var(--accent);
+}
+
+#new-room-form {
+	display: flex;
+	gap: 4px;
+}
+
+#new-room-form input {
+	min-width: 0;
+	flex: 1;
+}
+
+#identity {
+	color: var(--dim);
+	font-size: 0.8rem;
+}
+
+#stream {
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	min-height: 0;
+}
+
+#room-header {
+	padding: 0.75rem 1rem;
+	border-bottom: 1px solid var(--line);
+	color: var(--accent);
+}
+
+#messages {
+	list-style: none;
+	margin: 0;
+	padding: 0.5rem 1rem 1rem;
+	overflow-y: auto;
+	min-height: 0;
+}
+
+.message {
+	padding: 0.5rem 0.6rem;
+	border-radius: 10px;
+	cursor: pointer;
+}
+
+.message:hover {
+	background: var(--panel);
+}
+
+.message[data-unread] {
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.head {
+	color: var(--dim);
+	font-size: 0.78rem;
+}
+
+.detail {
+	border-left: 2px solid var(--line);
+	margin-top: 0.4rem;
+	padding-left: 0.75rem;
+	color: #d6cec4;
+}
+
+.detail pre {
+	overflow-x: auto;
+}
+
+.divider {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--accent);
+	font-size: 0.7rem;
+	text-transform: uppercase;
+	letter-spacing: 0.14em;
+	margin: 0.5rem 0;
+}
+
+.divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--accent);
+	opacity: 0.4;
+}
+
+#composer,
+#claim-form {
+	display: grid;
+	gap: 6px;
+	padding: 0.75rem 1rem;
+	border-top: 1px solid var(--line);
+	grid-template-columns: 3.5rem 1fr auto;
+}
+
+#composer textarea {
+	grid-column: 1 / -1;
+	min-height: 2.4rem;
+	resize: vertical;
+}
+
+#claim-form {
+	grid-template-columns: 1fr auto;
+}
+
+@media (max-width: 620px) {
+	#salon {
+		grid-template-columns: 1fr;
+		grid-template-rows: auto 1fr;
+	}
+
+	#sidebar {
+		flex-direction: row;
+		align-items: center;
+		border-right: none;
+		border-bottom: 1px solid var(--line);
+		overflow-x: auto;
+	}
+
+	#rooms {
+		flex-direction: row;
+	}
+}

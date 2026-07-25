@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<title>Salon</title>
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<main id="app">
+			<section id="login" hidden>
+				<h1>Salon</h1>
+				<form data-test="login-form">
+					<input
+						type="password"
+						data-test="password"
+						placeholder="password"
+						autocomplete="current-password"
+					/>
+					<button data-test="login" type="submit">enter</button>
+				</form>
+				<p id="login-error" data-test="login-error" hidden>wrong password</p>
+			</section>
+
+			<section id="salon" hidden>
+				<aside id="sidebar">
+					<h1>Salon</h1>
+					<ul id="rooms" data-test="rooms"></ul>
+					<form id="new-room-form">
+						<input data-test="new-room" placeholder="new room" />
+						<button data-test="create-room" type="submit">+</button>
+					</form>
+					<div id="identity"></div>
+				</aside>
+
+				<section id="stream">
+					<header id="room-header"></header>
+					<ol id="messages"></ol>
+					<form id="composer" data-test="composer" hidden>
+						<input data-test="emoji" class="emoji" placeholder="🙂" maxlength="4" />
+						<input data-test="summary" placeholder="what's happening" autocomplete="off" />
+						<textarea data-test="detail" placeholder="detail (optional markdown)"></textarea>
+						<button data-test="send" type="submit">post</button>
+					</form>
+					<form id="claim-form" data-test="claim-form">
+						<input data-test="name" placeholder="claim a name" autocomplete="off" />
+						<button data-test="claim" type="submit">claim</button>
+					</form>
+				</section>
+			</section>
+		</main>
+		<script type="module" src="/app.js"></script>
+	</body>
+</html>
