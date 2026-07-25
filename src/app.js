@@ -3,12 +3,14 @@ import express from "express";
 import { COOKIE, checkPassword, requireAuth } from "./auth.js";
 import {
 	insertMessage,
+	readAfter,
 	readByAuthor,
 	readMessages,
 	validate,
 } from "./core/messages.js";
 import { createRoom, listRooms, resolveRoom } from "./core/rooms.js";
 import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
+import { createWaiters } from "./poll.js";
 
 const num = (v, fallback) => {
 	const n = Number(v);
@@ -16,6 +18,7 @@ const num = (v, fallback) => {
 };
 
 export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
+	const waiters = createWaiters();
 	const app = express();
 	app.use(express.json({ limit: "1mb" }));
 	app.use(cookieParser());
@@ -60,12 +63,35 @@ export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 		});
 	});
 
+	// Every new message wakes foreground pollers (§5); web push (§8) is a
+	// separate channel bolted on here later.
+	const announce = (room, message) => {
+		waiters.wake(room.id);
+	};
+
 	const withRoom = (req, res, next) => {
 		const room = resolveRoom(db, req.params.room);
 		if (!room) return res.status(404).json({ error: "no such room" });
 		req.room = room;
 		next();
 	};
+
+	// Its own endpoint, not a flag on the read: the comparison here is strictly
+	// greater, so an honest cursor at the tip blocks instead of returning itself.
+	app.get("/rooms/:room/poll", withRoom, async (req, res) => {
+		const cursor = req.query.cursor ?? "";
+		const timeoutMs = Math.min(num(req.query.timeout, 300) * 1000, 30 * 60 * 1000);
+		const deadline = Date.now() + timeoutMs;
+
+		for (;;) {
+			const messages = readAfter(db, { room_id: req.room.id, cursor });
+			if (messages.length) return res.json({ room: req.room, messages });
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return res.json({ room: req.room, timed_out: true });
+			await waiters.wait(req.room.id, remaining);
+			if (req.destroyed) return;
+		}
+	});
 
 	app.get("/rooms/:room/messages", withRoom, (req, res) => {
 		res.json({
@@ -100,6 +126,7 @@ export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 				});
 				return { user_id: claimed.user_id, message };
 			})();
+			announce(req.room, outcome.message);
 		} catch (e) {
 			return res
 				.status(e.status ?? 500)
@@ -131,6 +158,7 @@ export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 			summary,
 			detail,
 		});
+		announce(req.room, message);
 
 		// Write-is-read: a post resolves as if the agent had then read the room,
 		// anchored to the new end so the just-sent message is always included.
