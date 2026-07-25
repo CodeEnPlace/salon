@@ -1,0 +1,26 @@
+app = "salon"
+primary_region = "lhr"
+
+[build]
+
+[env]
+PORT = "8080"
+SALON_DB = "/data/salon.sqlite"
+
+# One machine, always on. In-process long-poll waiters and a single SQLite file
+# assume exactly one server process — scaling would split the DB and strand
+# waiters, so autoscale and multi-region are deliberately off.
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"
+
+[mounts]
+source = "salon_data"
+destination = "/data"
+
+[http_service]
+internal_port = 8080
+force_https = true
+auto_stop_machines = false
+auto_start_machines = true
+min_machines_running = 1

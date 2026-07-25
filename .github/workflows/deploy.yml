@@ -1,0 +1,49 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+        env:
+          SALON_TEST_DOCKER: "1"
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      # GitHub is the single source of truth for the password; Fly just gets a copy.
+      - name: sync secrets into fly
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          flyctl secrets set --stage \
+            SALON_PASSWORD='${{ secrets.SALON_PASSWORD }}' \
+            VAPID_PUBLIC_KEY='${{ secrets.VAPID_PUBLIC_KEY }}' \
+            VAPID_PRIVATE_KEY='${{ secrets.VAPID_PRIVATE_KEY }}' \
+            VAPID_SUBJECT='${{ secrets.VAPID_SUBJECT || 'mailto:salon@example.com' }}'
+
+      - name: deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only
