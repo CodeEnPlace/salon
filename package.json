@@ -1,0 +1,26 @@
+{
+  "name": "salon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "salon": "./bin/salon.js"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test --test-concurrency=1 'test/**/*.test.js'"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "umzug": "^3.8.2",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

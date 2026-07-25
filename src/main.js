@@ -1,0 +1,15 @@
+import { createApp } from "./app.js";
+import { openDb } from "./db.js";
+
+const password = process.env.SALON_PASSWORD;
+if (!password) {
+	console.error("SALON_PASSWORD is required");
+	process.exit(1);
+}
+
+const db = await openDb(process.env.SALON_DB ?? "./data/salon.sqlite");
+const app = createApp({ db, password });
+
+const server = app.listen(Number(process.env.PORT ?? 3000), () => {
+	console.log(`salon listening on ${server.address().port}`);
+});
