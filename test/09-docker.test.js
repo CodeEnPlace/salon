@@ -16,6 +16,11 @@ describe("docker image", { skip: process.env.SALON_TEST_DOCKER !== "1" }, () => 
 	let container;
 	let base;
 
+	const hostPort = async () => {
+		const { stdout } = await exec("docker", ["port", container, "8080/tcp"]);
+		return `http://127.0.0.1:${stdout.trim().split(":").at(-1)}`;
+	};
+
 	before(async () => {
 		dir = await mkdtemp(join(tmpdir(), "salon-docker-"));
 		await exec("docker", ["build", "-t", "salon-test", ROOT], { timeout: 600000 });
@@ -27,8 +32,7 @@ describe("docker image", { skip: process.env.SALON_TEST_DOCKER !== "1" }, () => 
 			"salon-test",
 		]);
 		container = stdout.trim();
-		const { stdout: portOut } = await exec("docker", ["port", container, "8080/tcp"]);
-		base = `http://127.0.0.1:${portOut.trim().split(":").at(-1)}`;
+		base = await hostPort();
 
 		for (let i = 0; i < 60; i += 1) {
 			try {
@@ -79,6 +83,8 @@ describe("docker image", { skip: process.env.SALON_TEST_DOCKER !== "1" }, () => 
 
 	it("survives a restart because the database lives on the volume", async () => {
 		await exec("docker", ["restart", container]);
+		// -P re-publishes on a fresh random host port each start
+		base = await hostPort();
 		for (let i = 0; i < 60; i += 1) {
 			try {
 				const r = await call("/rooms");
