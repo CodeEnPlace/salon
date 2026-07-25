@@ -45,6 +45,21 @@ describe("web ui", () => {
 		await context.close();
 	});
 
+	// `hidden` is only as good as the CSS: an id selector setting `display` will
+	// quietly outrank it and leave both panes stacked on screen.
+	it("shows exactly one pane at a time", async () => {
+		const { context, page } = await open();
+		await page.waitForSelector("[data-test=login]");
+		assert.equal(await page.isVisible("[data-test=rooms]"), false);
+		assert.equal(await page.isVisible("#salon"), false);
+
+		await login(page);
+		assert.equal(await page.isVisible("[data-test=login]"), false);
+		assert.equal(await page.isVisible("#login"), false);
+		assert.equal(await page.isVisible("#salon"), true);
+		await context.close();
+	});
+
 	it("creates a room, claims a name and posts a message", async () => {
 		const { context, page } = await open();
 		await login(page);

@@ -12,6 +12,12 @@
 	box-sizing: border-box;
 }
 
+/* The panes below set `display` via id selectors, which outrank the browser's
+   own `[hidden] { display: none }` — so hiding has to be stated louder. */
+[hidden] {
+	display: none !important;
+}
+
 body {
 	margin: 0;
 	font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
