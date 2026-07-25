@@ -79,6 +79,44 @@ export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 		});
 	});
 
+	// One transaction: name check + user insert + first message. All-or-nothing,
+	// so two agents racing for the same name can't half-succeed.
+	app.post("/rooms/:room/messages/claim-and-post", withRoom, (req, res) => {
+		const { name, emoji, summary, detail } = req.body ?? {};
+		const invalid = validate({ summary, emoji, detail });
+		if (invalid) return res.status(invalid.status).json({ error: invalid.error });
+
+		let outcome;
+		try {
+			outcome = db.transaction(() => {
+				const claimed = claim(db, name, expiryMs);
+				if (claimed.error) throw Object.assign(new Error(claimed.error), claimed);
+				const message = insertMessage(db, {
+					room_id: req.room.id,
+					author_id: claimed.user_id,
+					emoji,
+					summary,
+					detail,
+				});
+				return { user_id: claimed.user_id, message };
+			})();
+		} catch (e) {
+			return res
+				.status(e.status ?? 500)
+				.json({ error: e.message, ...(e.user_id ? { user_id: e.user_id } : {}) });
+		}
+
+		res.status(201).json({
+			room: req.room,
+			...outcome,
+			messages: readMessages(db, {
+				room_id: req.room.id,
+				limit: num(req.body?.limit, 20),
+				anchor: "end",
+			}),
+		});
+	});
+
 	app.post("/rooms/:room/messages", withRoom, (req, res) => {
 		const { author_id, emoji, summary, detail } = req.body ?? {};
 		const invalid = validate({ summary, emoji, detail });
