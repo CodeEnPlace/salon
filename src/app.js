@@ -1,9 +1,21 @@
 import cookieParser from "cookie-parser";
 import express from "express";
 import { COOKIE, checkPassword, requireAuth } from "./auth.js";
-import { createRoom, listRooms } from "./core/rooms.js";
+import {
+	insertMessage,
+	readByAuthor,
+	readMessages,
+	validate,
+} from "./core/messages.js";
+import { createRoom, listRooms, resolveRoom } from "./core/rooms.js";
+import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
 
-export const createApp = ({ db, password }) => {
+const num = (v, fallback) => {
+	const n = Number(v);
+	return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 	const app = express();
 	app.use(express.json({ limit: "1mb" }));
 	app.use(cookieParser());
@@ -26,8 +38,74 @@ export const createApp = ({ db, password }) => {
 
 	app.post("/rooms", (req, res) => {
 		const result = createRoom(db, req.body?.name);
-		if (result.error) return res.status(result.status).json({ error: result.error });
+		if (result.error)
+			return res.status(result.status).json({ error: result.error });
 		res.status(201).json(result);
+	});
+
+	app.post("/users", (req, res) => {
+		const result = claim(db, req.body?.name, expiryMs);
+		const { status = 200, error, ...rest } = result;
+		res.status(status).json(error ? { error, ...rest } : rest);
+	});
+
+	app.get("/users/:id/messages", (req, res) => {
+		const user = getUser(db, Number(req.params.id));
+		if (!user) return res.status(404).json({ error: "no such user" });
+		res.json({
+			messages: readByAuthor(db, {
+				author_id: user.id,
+				limit: num(req.query.limit, 50),
+			}),
+		});
+	});
+
+	const withRoom = (req, res, next) => {
+		const room = resolveRoom(db, req.params.room);
+		if (!room) return res.status(404).json({ error: "no such room" });
+		req.room = room;
+		next();
+	};
+
+	app.get("/rooms/:room/messages", withRoom, (req, res) => {
+		res.json({
+			room: req.room,
+			messages: readMessages(db, {
+				room_id: req.room.id,
+				after_time: req.query.after_time,
+				before_time: req.query.before_time,
+				limit: num(req.query.limit, 50),
+			}),
+		});
+	});
+
+	app.post("/rooms/:room/messages", withRoom, (req, res) => {
+		const { author_id, emoji, summary, detail } = req.body ?? {};
+		const invalid = validate({ summary, emoji, detail });
+		if (invalid) return res.status(invalid.status).json({ error: invalid.error });
+		if (!getUser(db, Number(author_id)))
+			return res.status(400).json({ error: "no such author_id" });
+
+		const message = insertMessage(db, {
+			room_id: req.room.id,
+			author_id: Number(author_id),
+			emoji,
+			summary,
+			detail,
+		});
+
+		// Write-is-read: a post resolves as if the agent had then read the room,
+		// anchored to the new end so the just-sent message is always included.
+		res.status(201).json({
+			room: req.room,
+			message,
+			messages: readMessages(db, {
+				room_id: req.room.id,
+				after_time: req.body?.after_time,
+				limit: num(req.body?.limit, 20),
+				anchor: "end",
+			}),
+		});
 	});
 
 	return app;

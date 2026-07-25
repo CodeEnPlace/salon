@@ -8,7 +8,13 @@ if (!password) {
 }
 
 const db = await openDb(process.env.SALON_DB ?? "./data/salon.sqlite");
-const app = createApp({ db, password });
+const app = createApp({
+	db,
+	password,
+	expiryMs: process.env.SALON_EXPIRY_MS
+		? Number(process.env.SALON_EXPIRY_MS)
+		: undefined,
+});
 
 const server = app.listen(Number(process.env.PORT ?? 3000), () => {
 	console.log(`salon listening on ${server.address().port}`);
