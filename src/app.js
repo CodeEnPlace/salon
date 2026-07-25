@@ -11,13 +11,19 @@ import {
 import { createRoom, listRooms, resolveRoom } from "./core/rooms.js";
 import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
 import { createWaiters } from "./poll.js";
+import { createPush } from "./push.js";
 
 const num = (v, fallback) => {
 	const n = Number(v);
 	return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
+export const createApp = ({
+	db,
+	password,
+	expiryMs = DEFAULT_EXPIRY_MS,
+	push = createPush({ db }),
+}) => {
 	const waiters = createWaiters();
 	const app = express();
 	app.use(express.json({ limit: "1mb" }));
@@ -67,7 +73,16 @@ export const createApp = ({ db, password, expiryMs = DEFAULT_EXPIRY_MS }) => {
 	// separate channel bolted on here later.
 	const announce = (room, message) => {
 		waiters.wake(room.id);
+		push.notify(room, message).catch((e) => console.error("push", e));
 	};
+
+	app.get("/push/key", (_req, res) => res.json({ public_key: push.publicKey }));
+
+	app.post("/push/subscribe", (req, res) => {
+		if (!push.save(req.body?.subscription ?? req.body))
+			return res.status(400).json({ error: "invalid subscription" });
+		res.status(201).json({ ok: true });
+	});
 
 	const withRoom = (req, res, next) => {
 		const room = resolveRoom(db, req.params.room);
