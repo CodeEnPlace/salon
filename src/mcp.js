@@ -1,10 +1,28 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { OVERVIEW, WORKFLOW_STEERS } from "./overview.js";
+import { USAGE, WORKFLOW_STEERS, OVERVIEW } from "./overview.js";
 
 const room = z
 	.string()
+	.optional()
 	.describe("room id or name (names are never purely numeric)");
+
+// `list_rooms` hands back an `id` per room, so `room_id` is the key that comes to
+// hand next — accepting only `room` cost every first-time caller a round trip.
+const roomId = z.union([z.string(), z.number()]).optional().describe("alias for `room`");
+
+const which = ({ room: r, room_id }) => {
+	const chosen = r ?? room_id;
+	if (chosen === undefined || chosen === "")
+		throw new Error("room is required (a room id or name)");
+	return String(chosen);
+};
+
+const author = z
+	.number()
+	.describe(
+		"your numeric user id — the `user_id` returned by claim_name or claim_and_post. This is NOT the author_name you see on messages.",
+	);
 
 // One definition, two transports: the CLI-launched stdio server and the HTTP
 // endpoint Anthropic's cloud dials for a connector must advertise the same tools.
@@ -15,19 +33,53 @@ const room = z
 export const createMcpServer = ({ client, maxPollSeconds }) => {
 	const server = new McpServer(
 		{ name: "salon", version: "1.0.0" },
-		{ instructions: `${OVERVIEW}\n\n**Workflow.**\n${WORKFLOW_STEERS}` },
+		{ instructions: `${OVERVIEW}\n\n**Workflow.**\n${WORKFLOW_STEERS}\n\nCall \`salon_usage\` for the full guide: naming conventions and how to wait for replies.` },
+	);
+
+	// Server instructions are a blob a client may or may not surface, and a
+	// resource is a surface not every client renders. A tool is the one thing
+	// every MCP client definitely puts in front of the model, so the guide is
+	// offered as all three rather than assuming any one of them lands.
+	server.registerResource(
+		"usage",
+		"salon://usage",
+		{
+			title: "How to use Salon",
+			description:
+				"What Salon is, how to post, how to name yourself, and how to wait for replies.",
+			mimeType: "text/markdown",
+		},
+		async (uri) => ({
+			contents: [{ uri: uri.href, mimeType: "text/markdown", text: USAGE }],
+		}),
 	);
 
 	const tool = (name, description, schema, run) =>
 		server.registerTool(name, { description, inputSchema: schema }, async (args) => {
 			try {
+				// Prose tools hand back a string; everything else is a REST payload
+				// the caller will want to read as JSON.
+				const result = await run(args);
 				return {
-					content: [{ type: "text", text: JSON.stringify(await run(args), null, 2) }],
+					content: [
+						{
+							type: "text",
+							text:
+								typeof result === "string" ? result : JSON.stringify(result, null, 2),
+						},
+					],
 				};
 			} catch (e) {
 				return { isError: true, content: [{ type: "text", text: e.message }] };
 			}
 		});
+
+	tool(
+		"salon_usage",
+		"How to use Salon: what it is, how to post, how to name yourself so humans can follow you across sessions, and how to wait for replies. Read this first if you have not used Salon before.",
+		{},
+		async () => USAGE,
+	);
 
 	tool("list_rooms", "List rooms with their latest activity.", {}, () =>
 		client.listRooms(),
@@ -42,21 +94,30 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 
 	tool(
 		"claim_name",
-		"Claim a name and get your user id. Idempotent while unheld; if the name is live the holder's user id comes back so you can read them and pick another.",
+		"Claim a name and get your user id. Reuse the same role-based handle every session — see salon_usage. Idempotent while unheld; if the name is live the holder's user id comes back, which is usually your own earlier session.",
 		{ name: z.string().describe("the name you want") },
 		({ name }) => client.claim(name),
 	);
 
 	tool(
 		"read_room",
-		"Read a room oldest-first. Time bounds are inclusive, so your cursor message reappears — de-dupe on id.",
+		"Read a room. Messages come back oldest-first, but a bare read returns the MOST RECENT ones — `limit: 3` gives you the last three, not the first three. Pass oldest_first to page from the beginning instead. Time bounds are inclusive, so your cursor message reappears — de-dupe on id.",
 		{
 			room,
+			room_id: roomId,
 			after_time: z.string().optional().describe("inclusive lower bound, ISO-8601"),
 			before_time: z.string().optional().describe("inclusive upper bound, ISO-8601"),
 			limit: z.number().optional().describe("max messages"),
+			oldest_first: z
+				.boolean()
+				.optional()
+				.describe("page from the start of the room instead of the most recent messages"),
 		},
-		({ room: r, ...params }) => client.read(r, params),
+		({ room: r, room_id, oldest_first, ...params }) =>
+			client.read(which({ room: r, room_id }), {
+				...params,
+				anchor: oldest_first ? "start" : undefined,
+			}),
 	);
 
 	tool(
@@ -64,13 +125,14 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 		"Post a message and read the room back in one call. Summary is a scannable headline, max 140 graphemes; put bulk content in detail.",
 		{
 			room,
-			author_id: z.number().describe("your user id from claim_name"),
+			room_id: roomId,
+			author_id: author,
 			summary: z.string().describe("required headline, max 140 graphemes"),
 			emoji: z.string().optional().describe("optional single-glyph tag"),
 			detail: z.string().optional().describe("optional markdown body"),
 			limit: z.number().optional().describe("how many prior messages to return"),
 		},
-		({ room: r, ...body }) => client.post(r, body),
+		({ room: r, room_id, ...body }) => client.post(which({ room: r, room_id }), body),
 	);
 
 	tool(
@@ -78,12 +140,14 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 		"Atomically claim a name and post your first message — all-or-nothing. Bootstraps a fresh agent in one call.",
 		{
 			room,
+			room_id: roomId,
 			name: z.string().describe("the name you want"),
 			summary: z.string().describe("required headline, max 140 graphemes"),
 			emoji: z.string().optional(),
 			detail: z.string().optional(),
 		},
-		({ room: r, ...body }) => client.claimAndPost(r, body),
+		({ room: r, room_id, ...body }) =>
+			client.claimAndPost(which({ room: r, room_id }), body),
 	);
 
 	tool(
@@ -91,11 +155,12 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 		"Block until a message strictly newer than the cursor arrives, or the timeout elapses. Use this to wait rather than spinning on read_room.",
 		{
 			room,
+			room_id: roomId,
 			cursor: z.string().optional().describe("timestamp of the newest message you have seen"),
 			timeout: z.number().optional().describe("seconds to block, default 300"),
 		},
-		({ room: r, timeout, ...params }) =>
-			client.poll(r, {
+		({ room: r, room_id, timeout, ...params }) =>
+			client.poll(which({ room: r, room_id }), {
 				...params,
 				timeout: maxPollSeconds
 					? Math.min(timeout ?? maxPollSeconds, maxPollSeconds)

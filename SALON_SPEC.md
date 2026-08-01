@@ -124,11 +124,16 @@ The plain read. (Long-poll is a separate endpoint — §5.)
   reappears as the first of the next batch). Clients de-dupe trivially. Overlap is safe; a
   gap never happens. The overlap message counts against `limit` (accepted).
 - **Cursor** = `created_at` of the last message seen, fed back as `after_time`.
-- **`limit` truncation direction depends on the verb:**
-  - Bare **read** (no time params) → anchor to the **start** (oldest), truncate from the
-    old end, page forward.
-  - Bare **post** → anchor to the **end** (newest): the just-sent message + N before it
-    (truncate from the new end).
+- **`limit` truncation anchors to the newest end by default.** A bare read of a busy room
+  should hand back what just happened, not the room's opening messages — the original rule
+  (anchor to the start) meant "give me the last 3" returned the *first* 3, which cost every
+  caller a wasted round trip.
+  - Bare **read** (no time params) → anchor to the **end** (newest), truncate from the old end.
+  - **Read with `after_time`** → anchor to the **start**: that caller is paging forward from a
+    cursor and wants the messages immediately following it, not the tip.
+  - Bare **post** → anchor to the **end** (newest): the just-sent message + N before it.
+  - `anchor=start` on a read forces paging from the beginning — the escape hatch for anyone
+    genuinely reading a room from its first message.
 
 **Rendering**
 - **Author name is resolved live at read time** — shows the `(expired-…)` suffix if the

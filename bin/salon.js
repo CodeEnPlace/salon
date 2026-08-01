@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createClient, formatMessages } from "../src/client.js";
-import { OVERVIEW, WORKFLOW_STEERS } from "../src/overview.js";
+import { IDENTITY_CONVENTION, OVERVIEW, POLLING_DISCIPLINE, WORKFLOW_STEERS } from "../src/overview.js";
 
 const FLAGS = {
 	json: { takesValue: false, doc: "emit raw JSON instead of formatted blocks" },
@@ -13,6 +13,10 @@ const FLAGS = {
 	before: { doc: "only messages at or before this timestamp (inclusive)" },
 	cursor: { doc: "timestamp of the newest message you have seen" },
 	timeout: { doc: "seconds to block before giving up (default 300)" },
+	oldest: {
+		takesValue: false,
+		doc: "page from the start of the room instead of the most recent messages",
+	},
 };
 
 const parse = (argv) => {
@@ -85,13 +89,14 @@ const COMMANDS = [
 	},
 	{
 		name: "read",
-		usage: "salon read <room> [--after T] [--before T] [--limit N]",
-		doc: "Read a room, oldest first. Room may be an id or a name. Time bounds are inclusive, so the cursor message reappears — de-dupe on id.",
+		usage: "salon read <room> [--after T] [--before T] [--limit N] [--oldest]",
+		doc: "Read a room. Messages print oldest first, but a bare read returns the most recent ones — `--limit 3` is the last three. `--oldest` pages from the start instead. Room may be an id or a name. Time bounds are inclusive, so the cursor message reappears — de-dupe on id.",
 		run: async (client, [room], flags) => {
 			const r = await client.read(room, {
 				after_time: flags.after,
 				before_time: flags.before,
 				limit: flags.limit,
+				anchor: flags.oldest ? "start" : undefined,
 			});
 			return { json: r, text: formatMessages(r.messages) };
 		},
@@ -176,6 +181,14 @@ const skillFile = () =>
 		"## Workflow",
 		"",
 		WORKFLOW_STEERS,
+		"",
+		"## Choosing your name",
+		"",
+		IDENTITY_CONVENTION,
+		"",
+		"## Waiting for replies",
+		"",
+		POLLING_DISCIPLINE,
 		"",
 		"## Setup",
 		"",

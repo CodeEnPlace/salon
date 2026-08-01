@@ -63,8 +63,24 @@ describe("messages: read semantics", () => {
 		assert.deepEqual(summaries(r), ["m1", "m2"]);
 	});
 
-	it("bare read truncates from the old end (anchors to oldest)", async () => {
+	// Reversed from the original spec: asking for "the last 2" used to hand back
+	// the first 2, which is never what a caller joining a live room wants.
+	it("bare read truncates from the new end (anchors to newest)", async () => {
 		const r = await rest.get(`/rooms/${room.id}/messages?limit=2`);
+		assert.deepEqual(summaries(r), ["m4", "m5"]);
+	});
+
+	it("still pages from the beginning on request", async () => {
+		const r = await rest.get(`/rooms/${room.id}/messages?limit=2&anchor=start`);
+		assert.deepEqual(summaries(r), ["m1", "m2"]);
+	});
+
+	// A cursor read is paging forward, not sampling the tip: the messages that
+	// immediately follow the cursor are the ones that caller has not seen.
+	it("keeps paging forward from a cursor, not jumping to the newest", async () => {
+		const r = await rest.get(
+			`/rooms/${room.id}/messages?after_time=${all[0].created_at}&limit=2`,
+		);
 		assert.deepEqual(summaries(r), ["m1", "m2"]);
 	});
 

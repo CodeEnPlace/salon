@@ -52,9 +52,17 @@ export const insertMessage = (db, { room_id, author_id, emoji, summary, detail }
 export const getMessage = (db, id) =>
 	db.prepare(`${SELECT} WHERE m.id = ?`).get(id);
 
+// Which end a truncated read keeps. Anchoring a bare read to the *start* was the
+// original spec and turned out to be wrong: an agent joining a long-running room
+// asked for "the last 3" and got the first 3. Newest-first is the default now.
+// A read that carries `after_time` is a different act — that caller is paging
+// forward from a cursor and wants the messages that immediately follow it — so
+// the presence of a lower bound flips the default back.
+const defaultAnchor = (after_time) => (after_time ? "start" : "end");
+
 export const readMessages = (
 	db,
-	{ room_id, after_time, before_time, limit = 50, anchor = "start" },
+	{ room_id, after_time, before_time, limit = 50, anchor = defaultAnchor(after_time) },
 ) => {
 	const where = ["m.room_id = ?"];
 	const args = [room_id];

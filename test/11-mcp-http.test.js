@@ -63,6 +63,7 @@ describe("mcp over http", () => {
 				"post_message",
 				"read_room",
 				"read_user",
+				"salon_usage",
 			],
 		);
 		await client.close();

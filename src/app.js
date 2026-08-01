@@ -213,6 +213,9 @@ export const createApp = ({
 				after_time: req.query.after_time,
 				before_time: req.query.before_time,
 				limit: num(req.query.limit, 50),
+				// The escape hatch for anyone who genuinely wants to page from the
+				// beginning; anything else falls through to the default.
+				anchor: req.query.anchor === "start" ? "start" : undefined,
 			}),
 		});
 	});
