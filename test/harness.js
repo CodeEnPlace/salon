@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,15 +8,27 @@ const PASSWORD = "testpass";
 
 // E2E only: every test drives a genuinely running server over HTTP, never an
 // in-process import, so the transport and auth layers are exercised for real.
+// OAuth metadata must advertise a concrete origin, so the port is claimed here
+// rather than left to PORT=0 — the server can't publish a URL it doesn't know.
+const freePort = async () => {
+	const server = createServer();
+	await new Promise((r) => server.listen(0, "127.0.0.1", r));
+	const { port } = server.address();
+	await new Promise((r) => server.close(r));
+	return port;
+};
+
 export const startServer = async (env = {}) => {
 	const dir = await mkdtemp(join(tmpdir(), "salon-e2e-"));
+	const chosen = await freePort();
 	const proc = spawn(
 		process.execPath,
 		[new URL("../src/main.js", import.meta.url).pathname],
 		{
 			env: {
 				...process.env,
-				PORT: "0",
+				PORT: String(chosen),
+				SALON_PUBLIC_URL: `http://127.0.0.1:${chosen}`,
 				SALON_DB: join(dir, "salon.sqlite"),
 				SALON_PASSWORD: PASSWORD,
 				...env,

@@ -1,9 +1,13 @@
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import cookieParser from "cookie-parser";
 import express from "express";
 import { createClient } from "./client.js";
 import { createMcpServer } from "./mcp.js";
+import { createOAuth } from "./oauth.js";
 import { COOKIE, checkPassword, requireAuth } from "./auth.js";
+
 import {
 	insertMessage,
 	readAfter,
@@ -28,6 +32,8 @@ export const createApp = ({
 	expiryMs = DEFAULT_EXPIRY_MS,
 	push = createPush({ db }),
 	mcpMaxPollSeconds = 240,
+	publicUrl = "http://127.0.0.1:3000",
+	selfUrl = publicUrl,
 }) => {
 	const waiters = createWaiters();
 	const app = express();
@@ -67,21 +73,51 @@ export const createApp = ({
 		),
 	);
 
-	app.use(requireAuth(password));
+	// Everything from here to `requireAuth` is deliberately outside the password
+	// gate: an OAuth client has to be able to discover, register, and complete a
+	// handshake before it holds any credential at all.
+	const oauth = createOAuth({ db, password });
+	const resourceUrl = new URL("/mcp", publicUrl);
 
-	// A PWA caches aggressively and updates invisibly; this is how you tell which
-	// build the thing in your hand is actually running.
-	app.get("/version", (_req, res) => res.json({ commit }));
+	app.use(
+		mcpAuthRouter({
+			provider: oauth,
+			issuerUrl: new URL(publicUrl),
+			resourceServerUrl: resourceUrl,
+			resourceName: "Salon",
+		}),
+	);
+
+	// The consent form posts here; it is a browser form, not JSON.
+	app.post("/oauth/approve", express.urlencoded({ extended: false }), (req, res) =>
+		oauth.approve(req, res),
+	);
+
+	// Two ways in, because they serve different callers: an OAuth token for
+	// Claude's hosted clients (which have nowhere to type a password), and the
+	// shared password for anything that can set its own header — curl, the tests,
+	// a local Claude Code config.
+	const bearer = requireBearerAuth({
+		verifier: oauth,
+		resourceMetadataUrl: new URL(
+			`/.well-known/oauth-protected-resource${resourceUrl.pathname}`,
+			publicUrl,
+		).href,
+	});
+	const mcpAuth = (req, res, next) => {
+		const presented = (req.get("authorization") ?? "").match(/^Bearer\s+(.*)$/i)?.[1];
+		if (presented && checkPassword(presented, password)) return next();
+		return bearer(req, res, next);
+	};
 
 	// The MCP surface as a network endpoint, so a hosted Claude client can reach
 	// it — the stdio server in bin/ needs a shell on the same machine, which
 	// rules out phones. Stateless: a fresh server and transport per request, so
 	// there is no session table to leak across the two-machine deploy story.
-	// It speaks to itself over REST like every other client (§9); `selfUrl` is
-	// stamped on by main.js once the real port is known.
-	app.post("/mcp", async (req, res) => {
+	// It speaks to itself over REST like every other client (§9).
+	app.post("/mcp", mcpAuth, async (req, res) => {
 		const server = createMcpServer({
-			client: createClient({ url: req.app.locals.selfUrl, password }),
+			client: createClient({ url: selfUrl, password }),
 			maxPollSeconds: mcpMaxPollSeconds,
 		});
 		const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -97,6 +133,12 @@ export const createApp = ({
 			if (!res.headersSent) res.status(500).json({ error: "mcp transport failed" });
 		}
 	});
+
+	app.use(requireAuth(password));
+
+	// A PWA caches aggressively and updates invisibly; this is how you tell which
+	// build the thing in your hand is actually running.
+	app.get("/version", (_req, res) => res.json({ commit }));
 
 	app.get("/rooms", (_req, res) => res.json({ rooms: listRooms(db) }));
 

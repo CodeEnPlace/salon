@@ -8,6 +8,7 @@ if (!password) {
 	process.exit(1);
 }
 
+const port = Number(process.env.PORT ?? 3000);
 const db = await openDb(process.env.SALON_DB ?? "./data/salon.sqlite");
 const app = createApp({
 	db,
@@ -24,11 +25,12 @@ const app = createApp({
 	mcpMaxPollSeconds: process.env.SALON_MCP_MAX_POLL
 		? Number(process.env.SALON_MCP_MAX_POLL)
 		: undefined,
+	// OAuth metadata has to advertise the address clients actually reach us on,
+	// while the MCP endpoint's own REST calls should stay on the loopback.
+	publicUrl: process.env.SALON_PUBLIC_URL ?? `http://127.0.0.1:${port}`,
+	selfUrl: `http://127.0.0.1:${port}`,
 });
 
-const server = app.listen(Number(process.env.PORT ?? 3000), () => {
-	// The MCP endpoint is a REST client of this same process, and only now is the
-	// port knowable — PORT=0 in tests means it can't be read from the environment.
-	app.locals.selfUrl = `http://127.0.0.1:${server.address().port}`;
+const server = app.listen(port, () => {
 	console.log(`salon listening on ${server.address().port}`);
 });
