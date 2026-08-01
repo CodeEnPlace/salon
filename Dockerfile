@@ -15,6 +15,10 @@ COPY src ./src
 COPY bin ./bin
 COPY public ./public
 
+# No .git in the image, so the hash has to be handed in at build time.
+ARG SALON_COMMIT=""
+ENV SALON_COMMIT=$SALON_COMMIT
+
 ENV NODE_ENV=production PORT=8080 SALON_DB=/data/salon.sqlite
 EXPOSE 8080
 

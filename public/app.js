@@ -169,6 +169,8 @@ const poll = async (token, room) => {
 // The room lives in the URL hash so a reload (or a tap on a push notification)
 // lands you back where you were.
 const selectRoom = async (room) => {
+	$("#settings").hidden = true;
+	$("#stream").hidden = false;
 	state.room = room;
 	state.pollToken += 1;
 	location.hash = encodeURIComponent(room.name);
@@ -277,7 +279,7 @@ $("#composer").onsubmit = async (e) => {
 // Subscriptions decay on iOS, so we re-subscribe on every launch and let the
 // server prune whatever the push service says is gone.
 const registerPush = async () => {
-	if (!("serviceWorker" in navigator)) return;
+	if (!pushSupported()) return;
 	try {
 		const registration = await navigator.serviceWorker.register("/sw.js");
 		if (!("pushManager" in registration)) return;
@@ -296,9 +298,57 @@ const registerPush = async () => {
 	}
 };
 
-document.addEventListener("click", (e) => {
-	if (e.target.id === "enable-notifications") Notification.requestPermission().then(registerPush);
-});
+// iOS only exposes Notification inside the installed home-screen PWA, so the
+// settings screen has to be able to say "not from here" rather than offer a
+// button that can never work.
+const pushSupported = () =>
+	"Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+
+const STATUS = {
+	granted: "on",
+	denied: "blocked — turn Salon's notifications back on in system settings",
+	default: "off — nothing will reach you while Salon is backgrounded",
+};
+
+const renderSettings = () => {
+	const status = $("[data-test=notifications-status]");
+	const button = $("[data-test=enable-notifications]");
+	if (!pushSupported()) {
+		status.textContent =
+			"unavailable in this browser — add Salon to your home screen and open it from there";
+		button.hidden = true;
+		return;
+	}
+	status.textContent = STATUS[Notification.permission] ?? Notification.permission;
+	button.hidden = Notification.permission !== "default";
+};
+
+const showSettings = async () => {
+	$("#stream").hidden = true;
+	$("#settings").hidden = false;
+	renderSettings();
+	try {
+		const { commit } = await api("GET", "/version");
+		$("[data-test=version]").textContent = commit;
+	} catch {
+		$("[data-test=version]").textContent = "unknown";
+	}
+};
+
+$("#settings-open").onclick = showSettings;
+
+$("[data-test=settings-close]").onclick = () => {
+	$("#settings").hidden = true;
+	$("#stream").hidden = false;
+};
+
+// Must stay a direct click handler: iOS only honours requestPermission() from a
+// real user gesture, and only in the installed PWA.
+$("#enable-notifications").onclick = async () => {
+	await Notification.requestPermission();
+	renderSettings();
+	await registerPush();
+};
 
 try {
 	await loadRooms();

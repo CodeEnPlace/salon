@@ -153,10 +153,55 @@ button {
 	font-size: 0.8rem;
 }
 
+/* Settings and the stream share the second column and swap places, so only one
+   of them is ever on screen. */
+#stream,
+#settings {
+	grid-column: 2;
+	grid-row: 1;
+}
+
 #stream {
 	display: grid;
 	grid-template-rows: auto 1fr auto;
 	min-height: 0;
+}
+
+#settings {
+	padding: 0 1rem 1rem;
+	overflow-y: auto;
+}
+
+#settings header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.75rem 0;
+	border-bottom: 1px solid var(--line);
+}
+
+#settings h2 {
+	margin: 0;
+	font-size: 1rem;
+	color: var(--accent);
+}
+
+#settings h3 {
+	margin: 0 0 0.25rem;
+	font-size: 0.7rem;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--dim);
+}
+
+.setting {
+	padding: 1rem 0;
+	border-bottom: 1px solid var(--line);
+}
+
+.setting p {
+	margin: 0 0 0.6rem;
 }
 
 #room-header {
@@ -257,5 +302,11 @@ button {
 
 	#rooms {
 		flex-direction: row;
+	}
+
+	#stream,
+	#settings {
+		grid-column: 1;
+		grid-row: 2;
 	}
 }

@@ -12,6 +12,7 @@ import { createRoom, listRooms, resolveRoom } from "./core/rooms.js";
 import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
 import { createWaiters } from "./poll.js";
 import { createPush } from "./push.js";
+import { commit } from "./version.js";
 
 const num = (v, fallback) => {
 	const n = Number(v);
@@ -63,6 +64,10 @@ export const createApp = ({
 	);
 
 	app.use(requireAuth(password));
+
+	// A PWA caches aggressively and updates invisibly; this is how you tell which
+	// build the thing in your hand is actually running.
+	app.get("/version", (_req, res) => res.json({ commit }));
 
 	app.get("/rooms", (_req, res) => res.json({ rooms: listRooms(db) }));
 

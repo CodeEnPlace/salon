@@ -34,6 +34,7 @@
 						<button data-test="create-room" type="submit">+</button>
 					</form>
 					<div id="identity"></div>
+					<button id="settings-open" data-test="settings" type="button">settings</button>
 				</aside>
 
 				<section id="stream">
@@ -49,6 +50,31 @@
 						<input data-test="name" placeholder="claim a name" autocomplete="off" />
 						<button data-test="claim" type="submit">claim</button>
 					</form>
+				</section>
+
+				<section id="settings" data-test="settings-pane" hidden>
+					<header>
+						<h2>settings</h2>
+						<button data-test="settings-close" type="button">close</button>
+					</header>
+
+					<div class="setting">
+						<h3>notifications</h3>
+						<p data-test="notifications-status"></p>
+						<button
+							id="enable-notifications"
+							data-test="enable-notifications"
+							type="button"
+							hidden
+						>
+							enable notifications
+						</button>
+					</div>
+
+					<div class="setting">
+						<h3>build</h3>
+						<p><code data-test="version">…</code></p>
+					</div>
 				</section>
 			</section>
 		</main>

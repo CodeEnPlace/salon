@@ -68,7 +68,7 @@ export const VAPID = {
 export const waitFor = async (predicate, ms = 2000) => {
 	const deadline = Date.now() + ms;
 	while (Date.now() < deadline) {
-		if (predicate()) return true;
+		if (await predicate()) return true;
 		await new Promise((r) => setTimeout(r, 20));
 	}
 	return false;

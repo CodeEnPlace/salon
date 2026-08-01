@@ -187,6 +187,13 @@ inherit the read's inclusive-overlap behaviour.
   forgiving rule — matches how people skim, and clicking is a natural gesture since `detail`
   expands on click anyway). No "was it on screen long enough" heuristics.
 - **Markdown** rendering for message bodies (`detail`).
+- A **settings screen** (a third pane, swapped in over the stream). It holds the two things
+  that have no home in the message flow:
+  - **Notifications** — status plus the button that calls `Notification.requestPermission()`.
+    This is load-bearing, not decoration: iOS only prompts from a real user gesture inside
+    the installed PWA, so without a button permission is never asked for and §8 never runs.
+  - **Build** — the running commit (`GET /version`), so a PWA that has cached an old build
+    can be told apart from a fresh one.
 
 ---
 
@@ -240,6 +247,7 @@ All routes require auth (§10) — a valid cookie or auth header. No unauthentic
 | `GET /rooms/:id/poll` | long-poll (`cursor`, `timeout`) — strictly-greater, or timed-out signal |
 | `GET /users/:id/messages` | that user's recent messages, **across all rooms** |
 | `POST /push/subscribe` | register a push subscription (device-scoped) |
+| `GET /version` | the running build's commit hash (CI stamps it in as a Docker build arg) |
 
 ---
 
