@@ -205,9 +205,22 @@ button {
 }
 
 #room-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
 	padding: 0.75rem 1rem;
 	border-bottom: 1px solid var(--line);
 	color: var(--accent);
+}
+
+#settings-open {
+	flex: none;
+	background: none;
+	border: none;
+	font-size: 1.1rem;
+	line-height: 1;
+	padding: 0.35rem 0.5rem;
 }
 
 #messages {
@@ -292,16 +305,43 @@ button {
 		grid-template-rows: auto 1fr;
 	}
 
+	/* Only the room list scrolls sideways. When the whole strip scrolled, whatever
+	   sat at its end (the new-room field, and once the settings button) was simply
+	   off the edge of the screen with nothing to suggest it was there. */
 	#sidebar {
 		flex-direction: row;
 		align-items: center;
 		border-right: none;
 		border-bottom: 1px solid var(--line);
-		overflow-x: auto;
+		overflow-x: visible;
+	}
+
+	/* Redundant on a phone: the home-screen icon already says which app this is. */
+	#sidebar h1 {
+		display: none;
 	}
 
 	#rooms {
 		flex-direction: row;
+		overflow-x: auto;
+		min-width: 0;
+	}
+
+	#new-room-form {
+		flex: none;
+	}
+
+	#new-room-form input {
+		width: 5rem;
+	}
+
+	/* Lowest priority in the strip: it may ellipsise, but it must never push the
+	   room list or the new-room field off the edge. */
+	#identity {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	#stream,

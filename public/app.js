@@ -174,7 +174,7 @@ const selectRoom = async (room) => {
 	state.room = room;
 	state.pollToken += 1;
 	location.hash = encodeURIComponent(room.name);
-	$("#room-header").textContent = room.name;
+	$("#room-name").textContent = room.name;
 	const r = await api("GET", `/rooms/${room.id}/messages?limit=200`);
 	state.messages = r.messages;
 	renderRooms();

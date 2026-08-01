@@ -34,11 +34,18 @@
 						<button data-test="create-room" type="submit">+</button>
 					</form>
 					<div id="identity"></div>
-					<button id="settings-open" data-test="settings" type="button">settings</button>
 				</aside>
 
 				<section id="stream">
-					<header id="room-header"></header>
+					<!-- The gear lives here, not in the sidebar: on a phone the sidebar
+					     is a horizontally-scrolling strip and anything at its end is
+					     off-screen, which is exactly how this button got lost once. -->
+					<header id="room-header">
+						<span id="room-name"></span>
+						<button id="settings-open" data-test="settings" type="button" title="settings">
+							⚙
+						</button>
+					</header>
 					<ol id="messages"></ol>
 					<form id="composer" data-test="composer" hidden>
 						<input data-test="emoji" class="emoji" placeholder="🙂" maxlength="4" />

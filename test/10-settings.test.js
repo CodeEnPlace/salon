@@ -25,8 +25,8 @@ describe("settings", () => {
 		};
 	`;
 
-	const open = async ({ notifications = false, endpointId = null } = {}) => {
-		const context = await browser.newContext();
+	const open = async ({ notifications = false, endpointId = null, viewport } = {}) => {
+		const context = await browser.newContext(viewport ? { viewport } : {});
 		if (notifications) await context.grantPermissions(["notifications"], { origin: server.base });
 		if (endpointId) {
 			const sub = push.subscription(endpointId);
@@ -57,6 +57,7 @@ describe("settings", () => {
 			SALON_COMMIT: "deadbee",
 		});
 		rest = api(server);
+		await rest.post("/rooms", { name: "parlour" });
 		// The old headless shell has no notification stack at all — permission is
 		// hardwired to "denied" there, which quietly skips everything below.
 		browser = await chromium.launch({ channel: "chromium" });
@@ -93,6 +94,26 @@ describe("settings", () => {
 		await page.click("[data-test=settings-close]");
 		await page.waitForSelector("[data-test=settings-pane]", { state: "hidden" });
 		assert.equal(await page.isVisible("#stream"), true);
+		await context.close();
+	});
+
+	// Being in the DOM is not the same as being reachable: the first version of
+	// this button sat at the end of a sidebar that becomes a horizontally
+	// scrolling strip on a phone, which put it ~90px past the right edge.
+	it("keeps the settings control on screen at phone width", async () => {
+		const { context, page } = await open({ viewport: { width: 390, height: 844 } });
+		await login(page);
+		await page.click("[data-test=room-parlour]");
+
+		const box = await page.locator("[data-test=settings]").boundingBox();
+		assert.ok(box, "settings control should be laid out");
+		assert.ok(box.x >= 0, `settings control starts off the left edge (x=${box.x})`);
+		assert.ok(
+			box.x + box.width <= 390,
+			`settings control runs past the right edge (ends at ${box.x + box.width})`,
+		);
+		await page.click("[data-test=settings]");
+		await page.waitForSelector("[data-test=settings-pane]");
 		await context.close();
 	});
 
