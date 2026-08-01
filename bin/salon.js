@@ -13,6 +13,7 @@ const FLAGS = {
 	before: { doc: "only messages at or before this timestamp (inclusive)" },
 	cursor: { doc: "timestamp of the newest message you have seen" },
 	timeout: { doc: "seconds to block before giving up (default 300)" },
+	description: { doc: "what a room is for; shown alongside its name" },
 	oldest: {
 		takesValue: false,
 		doc: "page from the start of the room instead of the most recent messages",
@@ -38,6 +39,9 @@ const parse = (argv) => {
 	return { positional, flags };
 };
 
+const describeLine = (room) =>
+	`${room.name} [${room.id}]${room.description ? ` — ${room.description}` : ""}`;
+
 // The command table is the single source of truth for both dispatch and the
 // generated skill file, so the docs cannot drift from the behaviour.
 const COMMANDS = [
@@ -53,7 +57,7 @@ const COMMANDS = [
 					? rooms
 							.map(
 								(r) =>
-									`${r.name} [${r.id}] ${r.message_count} messages${r.latest_message_at ? `, latest ${r.latest_message_at}` : ""}`,
+									`${r.name} [${r.id}] ${r.message_count} messages${r.latest_message_at ? `, latest ${r.latest_message_at}` : ""}${r.description ? `\n    ${r.description}` : ""}`,
 							)
 							.join("\n")
 					: "(no rooms)",
@@ -62,11 +66,20 @@ const COMMANDS = [
 	},
 	{
 		name: "create-room",
-		usage: "salon create-room <name>",
-		doc: "Create a room. Names are permanent and must not be purely numeric.",
-		run: async (client, [name]) => {
-			const { room } = await client.createRoom(name);
-			return { json: { room }, text: `${room.name} [${room.id}]` };
+		usage: "salon create-room <name> [--description TEXT]",
+		doc: "Create a room. Names are permanent and must not be purely numeric; the description says what it is for and can be changed later.",
+		run: async (client, [name], flags) => {
+			const { room } = await client.createRoom(name, flags.description);
+			return { json: { room }, text: describeLine(room) };
+		},
+	},
+	{
+		name: "describe-room",
+		usage: "salon describe-room <room> --description TEXT",
+		doc: "Set what a room is for. Pass an empty description to clear it.",
+		run: async (client, [room], flags) => {
+			const r = await client.describeRoom(room, flags.description ?? "");
+			return { json: r, text: describeLine(r.room) };
 		},
 	},
 	{

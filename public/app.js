@@ -175,6 +175,11 @@ const selectRoom = async (room) => {
 	state.pollToken += 1;
 	location.hash = encodeURIComponent(room.name);
 	$("#room-name").textContent = room.name;
+	// The name is permanent and terse, so the description is what actually tells
+	// a reader what they have walked into.
+	const desc = $("#room-description");
+	desc.textContent = room.description ?? "";
+	desc.hidden = !room.description;
 	const r = await api("GET", `/rooms/${room.id}/messages?limit=200`);
 	state.messages = r.messages;
 	renderRooms();

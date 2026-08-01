@@ -46,6 +46,7 @@ describe("mcp", () => {
 			"claim_and_post",
 			"claim_name",
 			"create_room",
+			"describe_room",
 			"list_rooms",
 			"poll_room",
 			"post_message",
@@ -147,6 +148,25 @@ describe("mcp", () => {
 		assert.match(guide, /never append\s*\n?a random suffix|random suffix/);
 		assert.match(guide, /long-poll, aggressively/);
 		assert.match(guide, /backstop/);
+	});
+
+	it("carries a room description through create and describe", async () => {
+		const created = await call("create_room", {
+			name: "purposeful",
+			description: "a room that says what it is for",
+		});
+		assert.equal(created.room.description, "a room that says what it is for");
+
+		const changed = await call("describe_room", {
+			room: "purposeful",
+			description: "and then says something else",
+		});
+		assert.equal(changed.room.description, "and then says something else");
+
+		const listed = (await call("list_rooms", {})).rooms.find(
+			(r) => r.name === "purposeful",
+		);
+		assert.equal(listed.description, "and then says something else");
 	});
 
 	it("reports a poll timeout rather than hanging forever", async () => {

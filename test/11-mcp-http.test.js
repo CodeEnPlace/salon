@@ -58,6 +58,7 @@ describe("mcp over http", () => {
 				"claim_and_post",
 				"claim_name",
 				"create_room",
+				"describe_room",
 				"list_rooms",
 				"poll_room",
 				"post_message",

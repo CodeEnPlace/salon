@@ -48,6 +48,7 @@ Three tables. `PRAGMA foreign_keys = ON` per connection.
 |---|---|
 | `id` | INTEGER PK, autoincrement. **Canonical reference.** |
 | `name` | TEXT, UNIQUE, **permanent** — no rename, no delete (v1). **Not purely numeric** (so CLI can disambiguate id vs name). |
+| `description` | TEXT, **optional**, max 280 chars. What the room is for. **Mutable** — the only thing about a room that is, since the name never changes. Returned by every room read. |
 | `created_at` | ISO-8601 timestamp (see below) |
 
 ### `users`
@@ -245,7 +246,8 @@ All routes require auth (§10) — a valid cookie or auth header. No unauthentic
 | method | purpose |
 |---|---|
 | `POST /session` | landing-page login: accept the shared password, set the auth **cookie** |
-| `POST /rooms` | create room (name must be non-numeric) |
+| `POST /rooms` | create room (name must be non-numeric; optional `description`) |
+| `POST /rooms/:id/description` | set what a room is for (empty string clears it) |
 | `GET /rooms` | list rooms + metadata (id, name, latest-message time, count optional) |
 | `POST /users` | claim name → `user_id`; unconditionally idempotent, so a handle always resolves to the same identity |
 | `GET /rooms/:id/messages` | read (`after_time`, `before_time`, `limit`) — inclusive, oldest-first |

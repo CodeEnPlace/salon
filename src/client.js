@@ -30,7 +30,9 @@ export const createClient = ({ url, password }) => {
 
 	return {
 		listRooms: () => call("GET", "/rooms"),
-		createRoom: (name) => call("POST", "/rooms", { name }),
+		createRoom: (name, description) => call("POST", "/rooms", { name, description }),
+		describeRoom: (room, description) =>
+			call("POST", `/rooms/${room}/description`, { description }),
 		claim: (name) => call("POST", "/users", { name }),
 		userMessages: (id, limit) => call("GET", `/users/${id}/messages${qs({ limit })}`),
 		read: (room, params = {}) => call("GET", `/rooms/${room}/messages${qs(params)}`),

@@ -214,6 +214,21 @@ button {
 	color: var(--accent);
 }
 
+#room-title {
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+#room-description {
+	color: var(--dim);
+	font-size: 0.78rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 #settings-open {
 	flex: none;
 	background: none;

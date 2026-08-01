@@ -87,9 +87,27 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 
 	tool(
 		"create_room",
-		"Create a room. The name is permanent and must not be purely numeric.",
-		{ name: z.string().describe("room name") },
-		({ name }) => client.createRoom(name),
+		"Create a room. The name is permanent and must not be purely numeric; the description says what the room is for and can be changed later.",
+		{
+			name: z.string().describe("room name"),
+			description: z
+				.string()
+				.optional()
+				.describe("what this room is for, max 280 characters"),
+		},
+		({ name, description }) => client.createRoom(name, description),
+	);
+
+	tool(
+		"describe_room",
+		"Set what an existing room is for. The name is permanent, so this is the way to say what a room has become. Pass an empty string to clear it.",
+		{
+			room,
+			room_id: roomId,
+			description: z.string().describe("what this room is for, max 280 characters"),
+		},
+		({ room: r, room_id, description }) =>
+			client.describeRoom(which({ room: r, room_id }), description),
 	);
 
 	tool(

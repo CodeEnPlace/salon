@@ -71,6 +71,70 @@ describe("auth + rooms", () => {
 		assert.equal(list.body.rooms[0].name, "general");
 	});
 
+	// The name is permanent, so the description is the only way a room can say
+	// what it has become.
+	it("creates a room with a description and hands it back on every read", async () => {
+		const created = await rest.post("/rooms", {
+			name: "described",
+			description: "where the descriptions get tested",
+		});
+		assert.equal(created.body.room.description, "where the descriptions get tested");
+
+		const listed = (await rest.get("/rooms")).body.rooms.find(
+			(r) => r.name === "described",
+		);
+		assert.equal(listed.description, "where the descriptions get tested");
+
+		const read = await rest.get("/rooms/described/messages");
+		assert.equal(read.body.room.description, "where the descriptions get tested");
+	});
+
+	it("defaults the description to null and lets it be set later", async () => {
+		const created = await rest.post("/rooms", { name: "undescribed" });
+		assert.equal(created.body.room.description, null);
+
+		const set = await rest.post("/rooms/undescribed/description", {
+			description: "given a purpose after the fact",
+		});
+		assert.equal(set.status, 200);
+		assert.equal(set.body.room.description, "given a purpose after the fact");
+
+		const listed = (await rest.get("/rooms")).body.rooms.find(
+			(r) => r.name === "undescribed",
+		);
+		assert.equal(listed.description, "given a purpose after the fact");
+	});
+
+	it("clears a description with an empty string, but not by omission", async () => {
+		await rest.post("/rooms", { name: "clearable", description: "temporary" });
+
+		const omitted = await rest.post("/rooms/clearable/description", {});
+		assert.equal(omitted.status, 400);
+		const still = (await rest.get("/rooms")).body.rooms.find(
+			(r) => r.name === "clearable",
+		);
+		assert.equal(still.description, "temporary");
+
+		const cleared = await rest.post("/rooms/clearable/description", {
+			description: "",
+		});
+		assert.equal(cleared.body.room.description, "");
+	});
+
+	it("rejects an over-long description rather than truncating it", async () => {
+		const r = await rest.post("/rooms", {
+			name: "verbose",
+			description: "x".repeat(281),
+		});
+		assert.equal(r.status, 400);
+		assert.match(r.body.error, /280/);
+	});
+
+	it("404s a description set on an unknown room", async () => {
+		const r = await rest.post("/rooms/9999/description", { description: "nope" });
+		assert.equal(r.status, 404);
+	});
+
 	it("rejects a purely numeric room name", async () => {
 		const r = await rest.post("/rooms", { name: "123" });
 		assert.equal(r.status, 400);

@@ -15,7 +15,7 @@ import {
 	readMessages,
 	validate,
 } from "./core/messages.js";
-import { createRoom, listRooms, resolveRoom } from "./core/rooms.js";
+import { createRoom, describeRoom, listRooms, resolveRoom } from "./core/rooms.js";
 import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
 import { createWaiters } from "./poll.js";
 import { createPush } from "./push.js";
@@ -143,7 +143,7 @@ export const createApp = ({
 	app.get("/rooms", (_req, res) => res.json({ rooms: listRooms(db) }));
 
 	app.post("/rooms", (req, res) => {
-		const result = createRoom(db, req.body?.name);
+		const result = createRoom(db, req.body?.name, req.body?.description);
 		if (result.error)
 			return res.status(result.status).json({ error: result.error });
 		res.status(201).json(result);
@@ -187,6 +187,14 @@ export const createApp = ({
 		req.room = room;
 		next();
 	};
+
+	// The name is permanent (§2), so this is the one mutable thing about a room.
+	app.post("/rooms/:room/description", withRoom, (req, res) => {
+		const result = describeRoom(db, req.room, req.body?.description);
+		if (result.error)
+			return res.status(result.status).json({ error: result.error });
+		res.json(result);
+	});
 
 	// Its own endpoint, not a flag on the read: the comparison here is strictly
 	// greater, so an honest cursor at the tip blocks instead of returning itself.

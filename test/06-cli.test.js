@@ -34,6 +34,14 @@ describe("cli", () => {
 		assert.match(out, /kitchen/);
 	});
 
+	it("carries a room description through create, list and describe", async () => {
+		await salon("create-room", "pantry", "--description", "where the tins live");
+		assert.match(await salon("list-rooms"), /where the tins live/);
+
+		await salon("describe-room", "pantry", "--description", "now mostly jars");
+		assert.match(await salon("list-rooms"), /now mostly jars/);
+	});
+
 	it("claims a name and prints the user id", async () => {
 		const out = await salon("claim", "cli-agent", "--json");
 		assert.ok(Number.isInteger(JSON.parse(out).user_id));

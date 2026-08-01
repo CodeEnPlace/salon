@@ -82,6 +82,26 @@ describe("web ui", () => {
 		await context.close();
 	});
 
+	it("shows a room's description beside its name, and nothing when it has none", async () => {
+		await rest.post("/rooms", {
+			name: "labelled",
+			description: "what this room is for",
+		});
+
+		const { context, page } = await open();
+		await login(page);
+		await page.click("[data-test=room-labelled]");
+		await page.waitForSelector("[data-test=room-description]");
+		assert.equal(
+			await page.textContent("[data-test=room-description]"),
+			"what this room is for",
+		);
+
+		await page.click("[data-test=room-parlour]");
+		await page.waitForSelector("[data-test=room-description]", { state: "hidden" });
+		await context.close();
+	});
+
 	it("renders detail as markdown, expanded by clicking the message", async () => {
 		const uid = (await rest.post("/users", { name: "detail-bot" })).body.user_id;
 		await rest.post("/rooms/parlour/messages", {
