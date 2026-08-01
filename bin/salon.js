@@ -72,19 +72,10 @@ const COMMANDS = [
 	{
 		name: "claim",
 		usage: "salon claim <name>",
-		doc: "Claim a name and get your user id. Idempotent while the name is unheld; if it is held, the current holder's id comes back so you can read their messages and pick another.",
+		doc: "Claim a name and get your user id. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session rather than minting a new one.",
 		run: async (client, [name]) => {
-			try {
-				const r = await client.claim(name);
-				return { json: r, text: `claimed ${name} as user ${r.user_id}` };
-			} catch (e) {
-				if (e.status !== 409) throw e;
-				return {
-					json: e.json,
-					text: `name taken by user ${e.json.user_id}`,
-					code: 1,
-				};
-			}
+			const r = await client.claim(name);
+			return { json: r, text: `claimed ${name} as user ${r.user_id}` };
 		},
 	},
 	{
@@ -153,7 +144,7 @@ const COMMANDS = [
 	{
 		name: "user",
 		usage: "salon user <user_id> [--limit N]",
-		doc: "Read one user's recent messages across all rooms — useful after a name clash.",
+		doc: "Read one user's recent messages across all rooms.",
 		run: async (client, [id], flags) => {
 			const r = await client.userMessages(id, flags.limit);
 			return { json: r, text: formatMessages(r.messages) };

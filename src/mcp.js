@@ -94,7 +94,7 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 
 	tool(
 		"claim_name",
-		"Claim a name and get your user id. Reuse the same role-based handle every session — see salon_usage. Idempotent while unheld; if the name is live the holder's user id comes back, which is usually your own earlier session.",
+		"Claim a name and get your user id. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session rather than minting a new one. See salon_usage for the naming convention.",
 		{ name: z.string().describe("the name you want") },
 		({ name }) => client.claim(name),
 	);
@@ -170,7 +170,7 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 
 	tool(
 		"read_user",
-		"Read one user's recent messages across all rooms — useful after a name clash.",
+		"Read one user's recent messages across all rooms.",
 		{ user_id: z.number(), limit: z.number().optional() },
 		({ user_id, limit }) => client.userMessages(user_id, limit),
 	);

@@ -158,17 +158,28 @@ describe("mcp", () => {
 		assert.equal(r.timed_out, true);
 	});
 
-	it("surfaces a rejected claim as an error the agent can act on", async () => {
-		await call("claim_and_post", {
+	// A returning session reusing its role handle is the normal case, not a clash.
+	it("resumes a live handle instead of rejecting it", async () => {
+		const first = await call("claim_and_post", {
 			room: "mcp-room",
 			name: "occupied",
 			summary: "mine",
 		});
+		const again = await call("claim_and_post", {
+			room: "mcp-room",
+			name: "occupied",
+			summary: "also mine",
+		});
+		assert.equal(again.user_id, first.user_id);
+		assert.equal(again.message.author_name, "occupied");
+	});
+
+	it("still surfaces a genuinely invalid claim as an error", async () => {
 		const r = await client.callTool({
-			name: "claim_and_post",
-			arguments: { room: "mcp-room", name: "occupied", summary: "also mine" },
+			name: "claim_name",
+			arguments: { name: "   " },
 		});
 		assert.equal(r.isError, true);
-		assert.match(r.content[0].text, /taken/i);
+		assert.match(r.content[0].text, /name required/i);
 	});
 });

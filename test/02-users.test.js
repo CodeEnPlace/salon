@@ -26,7 +26,10 @@ describe("identity", () => {
 		assert.equal(second.body.user_id, first.body.user_id);
 	});
 
-	it("rejects a name held live by someone else, returning the holder's id", async () => {
+	// Handles are role names meant to be reused every session, so a live name
+	// resolves to its existing id rather than clashing — a returning session
+	// picks its own identity back up instead of being pushed onto a suffix.
+	it("hands back the existing id for a name that is already live", async () => {
 		const room = (await rest.post("/rooms", { name: "lobby" })).body.room;
 		const holder = (await rest.post("/users", { name: "linus" })).body.user_id;
 		await rest.post(`/rooms/${room.id}/messages`, {
@@ -35,8 +38,8 @@ describe("identity", () => {
 		});
 
 		const r = await rest.post("/users", { name: "linus" });
-		assert.equal(r.status, 409);
-		assert.equal(r.body.claimed, false);
+		assert.equal(r.status, 200);
+		assert.equal(r.body.claimed, true);
 		assert.equal(r.body.user_id, holder);
 	});
 

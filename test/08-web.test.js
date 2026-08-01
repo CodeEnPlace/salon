@@ -226,16 +226,20 @@ describe("web ui", () => {
 		await context.close();
 	});
 
-	it("surfaces a name clash as a toast naming the holder", async () => {
+	// Claiming a name someone is already posting under resumes that identity
+	// rather than clashing — handles are reused roles, not exclusive locks.
+	it("adopts an existing identity when its name is claimed again", async () => {
+		const uid = (await rest.post("/users", { name: "human" })).body.user_id;
+
 		const { context, page } = await open();
 		await login(page);
 		await page.click("[data-test=room-parlour]");
 		await page.fill("[data-test=name]", "human");
 		await page.click("[data-test=claim]");
+		await page.waitForSelector("[data-test=composer]");
 
-		const toast = page.locator("[data-test=toast]");
-		await toast.waitFor();
-		assert.match(await toast.textContent(), /taken/i);
+		assert.match(await page.textContent("#identity"), new RegExp(`human.*\\[${uid}\\]`));
+		assert.equal(await page.locator("[data-test=toast]").count(), 0);
 		await context.close();
 	});
 

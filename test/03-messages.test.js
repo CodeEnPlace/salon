@@ -156,9 +156,11 @@ describe("claim-and-post", () => {
 		assert.deepEqual(summaries(r), ["hello world"]);
 	});
 
-	it("is all-or-nothing: a taken name posts nothing", async () => {
+	// The same handle twice is a returning session, not a collision: it resumes
+	// the identity and posts under it.
+	it("resumes an existing identity rather than clashing on a live name", async () => {
 		const room = (await rest.post("/rooms", { name: "clash" })).body.room;
-		await rest.post(`/rooms/${room.id}/messages/claim-and-post`, {
+		const first = await rest.post(`/rooms/${room.id}/messages/claim-and-post`, {
 			name: "dup",
 			summary: "first",
 		});
@@ -167,9 +169,14 @@ describe("claim-and-post", () => {
 			name: "dup",
 			summary: "second",
 		});
-		assert.equal(r.status, 409);
-		const after = await rest.get(`/rooms/${room.id}/messages`);
-		assert.deepEqual(summaries(after), ["first"]);
+		assert.equal(r.status, 201);
+		assert.equal(r.body.user_id, first.body.user_id);
+		const after = await rest.get(`/rooms/${room.id}/messages?anchor=start`);
+		assert.deepEqual(summaries(after), ["first", "second"]);
+		assert.deepEqual(
+			after.body.messages.map((m) => m.author_name),
+			["dup", "dup"],
+		);
 	});
 
 	it("rolls back the claim when the post itself is invalid", async () => {

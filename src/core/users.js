@@ -30,8 +30,14 @@ const insertUser = (db, name) => {
 	return { id: Number(lastInsertRowid), name, created_at };
 };
 
-// Idempotent for an unheld name, and on rejection hands back the holder's id so
-// the caller can go read their messages and pick a better name (§3).
+// Idempotent, full stop: a name always resolves to the same user id (§3).
+//
+// Clash detection used to live here — a live name held by someone else was a
+// 409. It was removed deliberately: handles are meant to be stable role names
+// reused across sessions (`claude-voice` every time, not `claude-voice-3`), and
+// a returning session hitting an error for using its own name made that
+// impossible. Two agents genuinely racing for one role handle is unlikely
+// enough to accept; identity here is courtesy, not security (§10).
 export const claim = (db, name, expiryMs = DEFAULT_EXPIRY_MS) => {
 	if (typeof name !== "string" || !name.trim())
 		return { error: "name required", status: 400 };
@@ -39,8 +45,7 @@ export const claim = (db, name, expiryMs = DEFAULT_EXPIRY_MS) => {
 	const holder = db.prepare("SELECT * FROM users WHERE name = ?").get(name);
 	if (!holder) return { claimed: true, user_id: insertUser(db, name).id };
 
-	if (isLive(db, holder, expiryMs))
-		return { claimed: false, user_id: holder.id, error: "name taken", status: 409 };
+	if (isLive(db, holder, expiryMs)) return { claimed: true, user_id: holder.id };
 
 	// The holder let it lapse: free the name at this moment, no background job.
 	// A holder with no messages at all keeps its row and simply re-hands the id.

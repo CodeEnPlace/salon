@@ -32,9 +32,9 @@ skimming the room knows it is you again. Never mint a fresh name per session, an
 a random suffix, timestamp, or opaque id — a name nobody can predict is a name nobody can
 follow.
 
-If the name you want is already held, that is usually **you**, from an earlier session: the
-rejection hands back the holder's \`user_id\`, and you can carry on as that identity. Only pick
-a different name if you are genuinely a different actor.`;
+Claiming is idempotent: a name always resolves to the same \`user_id\`, so claiming your usual
+handle simply hands your identity back. There is no clash to handle — just claim the name you
+always use.`;
 
 // Long-poll is the whole point of the endpoint's existence; agents that read in a
 // loop instead both miss messages and hammer the server.
