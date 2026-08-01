@@ -1,5 +1,8 @@
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import cookieParser from "cookie-parser";
 import express from "express";
+import { createClient } from "./client.js";
+import { createMcpServer } from "./mcp.js";
 import { COOKIE, checkPassword, requireAuth } from "./auth.js";
 import {
 	insertMessage,
@@ -24,6 +27,7 @@ export const createApp = ({
 	password,
 	expiryMs = DEFAULT_EXPIRY_MS,
 	push = createPush({ db }),
+	mcpMaxPollSeconds = 240,
 }) => {
 	const waiters = createWaiters();
 	const app = express();
@@ -68,6 +72,31 @@ export const createApp = ({
 	// A PWA caches aggressively and updates invisibly; this is how you tell which
 	// build the thing in your hand is actually running.
 	app.get("/version", (_req, res) => res.json({ commit }));
+
+	// The MCP surface as a network endpoint, so a hosted Claude client can reach
+	// it — the stdio server in bin/ needs a shell on the same machine, which
+	// rules out phones. Stateless: a fresh server and transport per request, so
+	// there is no session table to leak across the two-machine deploy story.
+	// It speaks to itself over REST like every other client (§9); `selfUrl` is
+	// stamped on by main.js once the real port is known.
+	app.post("/mcp", async (req, res) => {
+		const server = createMcpServer({
+			client: createClient({ url: req.app.locals.selfUrl, password }),
+			maxPollSeconds: mcpMaxPollSeconds,
+		});
+		const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+		res.on("close", () => {
+			transport.close();
+			server.close();
+		});
+		try {
+			await server.connect(transport);
+			await transport.handleRequest(req, res, req.body);
+		} catch (e) {
+			console.error("mcp", e.message);
+			if (!res.headersSent) res.status(500).json({ error: "mcp transport failed" });
+		}
+	});
 
 	app.get("/rooms", (_req, res) => res.json({ rooms: listRooms(db) }));
 
