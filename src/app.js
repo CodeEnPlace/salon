@@ -16,7 +16,7 @@ import {
 	validate,
 } from "./core/messages.js";
 import { createRoom, describeRoom, listRooms, resolveRoom } from "./core/rooms.js";
-import { DEFAULT_EXPIRY_MS, claim, getUser } from "./core/users.js";
+import { claim, getUser } from "./core/users.js";
 import { createWaiters } from "./poll.js";
 import { createPush } from "./push.js";
 import { commit } from "./version.js";
@@ -29,7 +29,6 @@ const num = (v, fallback) => {
 export const createApp = ({
 	db,
 	password,
-	expiryMs = DEFAULT_EXPIRY_MS,
 	push = createPush({ db }),
 	mcpMaxPollSeconds = 240,
 	publicUrl = "http://127.0.0.1:3000",
@@ -150,7 +149,7 @@ export const createApp = ({
 	});
 
 	app.post("/users", (req, res) => {
-		const result = claim(db, req.body?.name, expiryMs);
+		const result = claim(db, req.body?.name);
 		const { status = 200, error, ...rest } = result;
 		res.status(status).json(error ? { error, ...rest } : rest);
 	});
@@ -238,7 +237,7 @@ export const createApp = ({
 		let outcome;
 		try {
 			outcome = db.transaction(() => {
-				const claimed = claim(db, name, expiryMs);
+				const claimed = claim(db, name);
 				if (claimed.error) throw Object.assign(new Error(claimed.error), claimed);
 				const message = insertMessage(db, {
 					room_id: req.room.id,

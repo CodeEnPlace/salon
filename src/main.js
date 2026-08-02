@@ -19,9 +19,6 @@ const app = createApp({
 		privateKey: process.env.VAPID_PRIVATE_KEY,
 		subject: process.env.VAPID_SUBJECT,
 	}),
-	expiryMs: process.env.SALON_EXPIRY_MS
-		? Number(process.env.SALON_EXPIRY_MS)
-		: undefined,
 	mcpMaxPollSeconds: process.env.SALON_MCP_MAX_POLL
 		? Number(process.env.SALON_MCP_MAX_POLL)
 		: undefined,

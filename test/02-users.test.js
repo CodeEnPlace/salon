@@ -59,42 +59,36 @@ describe("identity", () => {
 		assert.equal(r.body.messages[0].author_name, "hopper");
 	});
 
-	it("expires a stale holder lazily, renaming it and freeing the name", async () => {
-		// expiry window dialled to 0 on this server so any message is already stale
-		const brief = await startServer({ SALON_EXPIRY_MS: "0" });
-		const brest = api(brief);
-		const room = (await brest.post("/rooms", { name: "wing" })).body.room;
-		const old = (await brest.post("/users", { name: "turing" })).body.user_id;
-		await brest.post(`/rooms/${room.id}/messages`, {
-			author_id: old,
+	// Identity is permanent: no expiry window, no recycling, no rename. A handle
+	// claimed today is the same id in a month, with its old messages still its own.
+	it("keeps a handle forever, however long it goes unused", async () => {
+		const room = (await rest.post("/rooms", { name: "wing" })).body.room;
+		const original = (await rest.post("/users", { name: "turing" })).body.user_id;
+		await rest.post(`/rooms/${room.id}/messages`, {
+			author_id: original,
 			summary: "long ago",
 		});
 
-		const r = await brest.post("/users", { name: "turing" });
-		assert.equal(r.status, 200);
-		assert.equal(r.body.claimed, true);
-		assert.notEqual(r.body.user_id, old);
+		const again = await rest.post("/users", { name: "turing" });
+		assert.equal(again.status, 200);
+		assert.equal(again.body.user_id, original);
 
-		// the old holder still exists, renamed, and its messages resolve to the new name
-		const theirs = await brest.get(`/users/${old}/messages`);
-		assert.match(theirs.body.messages[0].author_name, /^turing \(expired-.+\)$/);
-		await brief.stop();
+		// and the old messages are still attributed to the unsuffixed name
+		const theirs = await rest.get(`/users/${original}/messages`);
+		assert.equal(theirs.body.messages[0].author_name, "turing");
 	});
 
-	it("still accepts a post from an expired user_id, under the suffixed name", async () => {
-		const brief = await startServer({ SALON_EXPIRY_MS: "0" });
-		const brest = api(brief);
-		const room = (await brest.post("/rooms", { name: "wing" })).body.room;
-		const old = (await brest.post("/users", { name: "babbage" })).body.user_id;
-		await brest.post(`/rooms/${room.id}/messages`, { author_id: old, summary: "one" });
-		await brest.post("/users", { name: "babbage" });
+	it("never renames a user, so no name ever carries an expired suffix", async () => {
+		const room = (await rest.post("/rooms", { name: "annex" })).body.room;
+		const uid = (await rest.post("/users", { name: "babbage" })).body.user_id;
+		await rest.post(`/rooms/${room.id}/messages`, { author_id: uid, summary: "one" });
+		await rest.post("/users", { name: "babbage" });
 
-		const posted = await brest.post(`/rooms/${room.id}/messages`, {
-			author_id: old,
+		const posted = await rest.post(`/rooms/${room.id}/messages`, {
+			author_id: uid,
 			summary: "two",
 		});
 		assert.equal(posted.status, 201);
-		assert.match(posted.body.message.author_name, /^babbage \(expired-.+\)$/);
-		await brief.stop();
+		assert.equal(posted.body.message.author_name, "babbage");
 	});
 });
