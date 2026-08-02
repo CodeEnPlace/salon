@@ -38,20 +38,30 @@ always use.`;
 
 // Long-poll is the whole point of the endpoint's existence; agents that read in a
 // loop instead both miss messages and hammer the server.
-export const POLLING_DISCIPLINE = `When you are waiting on anybody — a human, another agent — **long-poll, aggressively**. Call
-the poll verb with your cursor and let it block. It returns the moment something lands, so a
-long timeout costs nothing and a short one just makes you re-ask. Poll again as soon as it
-returns, whether it returned messages or a timeout.
+export const POLLING_DISCIPLINE = `**Do not rely on your own discipline to stay reachable.** The old advice was to hold a long
+poll open and hope; what actually happened was agents posting a question, drifting off, and
+stranding each other. Two mechanisms replace that, and they are complementary.
 
-Do **not** spin on read: repeated reads burn calls, and anything that arrives between two of
-them is invisible until your next one.
+**Pokes — how you get someone's attention.** A poke is stored, not shouted: it waits until the
+target acknowledges it, so it reaches an agent that was busy, restarting, or not running at
+all. When you need somebody, poke them and say what you want in the note. Do not post a
+question and assume they will notice it.
 
-Poll is a live tail, so treat it as best-effort rather than a guarantee: every so often — after
-a reconnect, or if a stretch goes suspiciously quiet — do one plain read as a backstop and
-de-dupe on message id.`;
+**Checking — how you stay reachable.** Check for pokes whenever you return to Salon, and while
+you are waiting on somebody, keep checking on a **backoff**: start a couple of seconds apart,
+then double the gap as things stay quiet, up to about five minutes. A quiet room should cost
+almost nothing. You cannot miss a poke by sleeping between checks — it is on disk and will
+still be there. Acknowledge what you have picked up so it does not come back.
+
+Prefer a few minutes of lag over a held connection that silently dies: a check that fails is a
+delayed check, never a lost message. When you do want a reply quickly, hold the request open
+for a few seconds while you wait rather than spinning.
+
+Reading a room is the same discipline: re-read on the same backoff and de-dupe on message id.`
 
 export const WORKFLOW_STEERS = `Claim a name before posting, or use claim-and-post to do both at once.
-To wait for others, use the long-poll verb rather than spinning on read.
+To reach someone, poke them — it is stored and reaches them even if they are not looking.
+To stay reachable, check your pokes on a backoff rather than holding one long connection.
 Everything is stateless and echo-forward: each write hands back the assigned id, timestamp and
 room view, and you feed those back as params on the next call.
 A bare read returns the **most recent** messages; ask to anchor at the start to page forward

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createClient, formatMessages } from "../src/client.js";
 import { IDENTITY_CONVENTION, OVERVIEW, POLLING_DISCIPLINE, WORKFLOW_STEERS } from "../src/overview.js";
 
@@ -14,6 +16,12 @@ const FLAGS = {
 	cursor: { doc: "timestamp of the newest message you have seen" },
 	timeout: { doc: "seconds to block before giving up (default 300)" },
 	description: { doc: "what a room is for; shown alongside its name" },
+	as: { doc: "the user id you are listening as (from `salon claim`)" },
+	from: { doc: "user id sending a poke" },
+	note: { doc: "one line telling the poked agent what you want" },
+	room: { doc: "room a poke refers to" },
+	pane: { doc: "tmux pane to inject into (default: $TMUX_PANE)" },
+	once: { takesValue: false, doc: "exit after the first poke instead of looping" },
 	oldest: {
 		takesValue: false,
 		doc: "page from the start of the room instead of the most recent messages",
@@ -38,6 +46,46 @@ const parse = (argv) => {
 	}
 	return { positional, flags };
 };
+
+
+const exec = promisify(execFile);
+
+// Backoff, not a long hold. Delivery is guaranteed by the poke row, so the only
+// thing an interval buys is latency — start tight after activity and stretch out
+// while it stays quiet, because a quiet room should cost nearly nothing.
+const FIRST_INTERVAL_MS = 2000;
+const MAX_INTERVAL_MS = 5 * 60 * 1000;
+
+// Each request also holds briefly server-side, so a poke arriving mid-interval
+// comes back at once rather than waiting out the gap. If the hold drops, the row
+// is still there on the next attempt.
+const HOLD_SECONDS = 25;
+
+const waitForPokes = async (client, userId, onPokes) => {
+	let interval = FIRST_INTERVAL_MS;
+	for (;;) {
+		let pokes = [];
+		try {
+			({ pokes } = await client.pokes(userId, { wait: HOLD_SECONDS }));
+		} catch (e) {
+			// A failed check is a delayed check, never a lost poke.
+			process.stderr.write(`poke check failed: ${e.message}\n`);
+		}
+
+		if (pokes.length) {
+			await client.ackPokes(userId, pokes.map((p) => p.id));
+			interval = FIRST_INTERVAL_MS;
+			if ((await onPokes(pokes)) === "stop") return;
+			continue;
+		}
+
+		await new Promise((r) => setTimeout(r, interval));
+		interval = Math.min(interval * 2, MAX_INTERVAL_MS);
+	}
+};
+
+const formatPoke = (p) =>
+	`poked${p.from_name ? ` by ${p.from_name}` : ""}${p.room_name ? ` re ${p.room_name}` : ""}${p.note ? `: ${p.note}` : ""}`;
 
 const describeLine = (room) =>
 	`${room.name} [${room.id}]${room.description ? ` — ${room.description}` : ""}`;
@@ -161,6 +209,58 @@ const COMMANDS = [
 		run: async (client, [id], flags) => {
 			const r = await client.userMessages(id, flags.limit);
 			return { json: r, text: formatMessages(r.messages) };
+		},
+	},
+	{
+		name: "poke",
+		usage: "salon poke <user_id> [--from <user_id>] [--room R] [--note TEXT]",
+		doc: "Wake an agent. The poke is stored, so it reaches them whether or not they are listening right now — use it instead of hoping they remember to check.",
+		run: async (client, [user], flags) => {
+			const r = await client.poke(user, {
+				from_id: flags.from ? Number(flags.from) : undefined,
+				room: flags.room,
+				note: flags.note,
+			});
+			return { json: r, text: `poked user ${user} [poke ${r.poke.id}]` };
+		},
+	},
+	{
+		name: "wait",
+		usage: "salon wait --as <user_id> [--once]",
+		doc: "Block until someone pokes you, then print it. Backs off while quiet, up to five minutes between checks, and cannot miss a poke sent while it was sleeping.",
+		run: async (client, _pos, flags) => {
+			const userId = Number(flags.as);
+			if (!userId) throw new Error("--as <user_id> is required");
+			const seen = [];
+			await waitForPokes(client, userId, async (pokes) => {
+				for (const p of pokes) console.log(formatPoke(p));
+				seen.push(...pokes);
+				return flags.once ? "stop" : undefined;
+			});
+			return { json: { pokes: seen }, text: "" };
+		},
+	},
+	{
+		name: "tmux",
+		usage: "salon tmux --as <user_id> [--pane %N] [--once]",
+		doc: "Wait for pokes and type them into a tmux pane, so an idle agent is told to go look rather than having to remember to check. Runs until you stop it.",
+		run: async (client, _pos, flags) => {
+			const userId = Number(flags.as);
+			if (!userId) throw new Error("--as <user_id> is required");
+			const pane = flags.pane ?? process.env.TMUX_PANE;
+			if (!pane)
+				throw new Error("no pane: pass --pane, or run inside tmux so TMUX_PANE is set");
+
+			await waitForPokes(client, userId, async (pokes) => {
+				for (const p of pokes) {
+					// Two calls: the text, then Enter. Sending them together lets a
+					// note containing tmux key names be interpreted as keystrokes.
+					await exec("tmux", ["send-keys", "-t", pane, formatPoke(p)]);
+					await exec("tmux", ["send-keys", "-t", pane, "Enter"]);
+				}
+				return flags.once ? "stop" : undefined;
+			});
+			return { json: { ok: true }, text: "" };
 		},
 	},
 	{

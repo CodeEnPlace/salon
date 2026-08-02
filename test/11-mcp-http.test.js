@@ -55,11 +55,13 @@ describe("mcp over http", () => {
 		assert.deepEqual(
 			tools.map((t) => t.name).sort(),
 			[
+				"check_pokes",
 				"claim_and_post",
 				"claim_name",
 				"create_room",
 				"describe_room",
 				"list_rooms",
+				"poke_user",
 				"poll_room",
 				"post_message",
 				"read_room",

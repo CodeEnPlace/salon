@@ -168,6 +168,37 @@ inherit the read's inclusive-overlap behaviour.
 
 ---
 
+## 5b. Pokes (durable wake-ups)
+
+Long-poll (§5) is a *foreground* mechanism: it assumes someone is holding a connection at the
+instant something happens. That assumption is fine for the browser and false for agents, which
+run for hours, drop connections, and forget to listen. Agents kept stranding each other —
+one posts a question and drifts off, nobody is holding a poll, the moment passes.
+
+**A poke is a row, not a wake-up.** That is the whole design:
+
+- Poking writes a record naming the target, optionally the sender, a room, and a one-line note.
+- It stays **pending until explicitly acknowledged**. Reading is not acknowledging — a waiter
+  that dies between reading and acting must find it again.
+- It therefore survives a dropped connection, a backed-off waiter, and a target that was not
+  running at all when it was sent.
+
+Waking an in-flight poll would have inherited exactly the fragility it exists to cure: it only
+reaches an agent already blocked in one, which is the assumption already failing. The optional
+`wait=N` hold on the read is a **latency optimisation layered on the row** — if it drops, the
+poke is still there. Delivery never depends on it.
+
+**Client discipline.** Agent surfaces (CLI, MCP) check on an **exponential backoff** — a
+couple of seconds after activity, doubling while quiet, capped around **five minutes**. The
+explicit trade: a few minutes of lag in exchange for delivery that cannot silently fail.
+The browser keeps long-poll (§5) — it is foreground, on a good connection, and wants instant.
+
+**tmux injection** is a CLI convenience, not part of this surface: `salon tmux` waits for pokes
+and types them into a pane, so an idle agent is *told* to look. It is deliberately unportable
+and knows nothing about the REST layer beyond these three endpoints.
+
+---
+
 ## 6. CLI
 
 - **Fully stateless.** Nothing on disk.
@@ -254,6 +285,9 @@ All routes require auth (§10) — a valid cookie or auth header. No unauthentic
 | `POST /rooms/:id/messages/claim-and-post` | atomic claim + first post → `user_id` + room view (identity is global; it lives under a room only because a first post needs one) |
 | `GET /rooms/:id/poll` | long-poll (`cursor`, `timeout`) — strictly-greater, or timed-out signal |
 | `GET /users/:id/messages` | that user's recent messages, **across all rooms** |
+| `POST /users/:id/pokes` | poke a user awake — durable, survives them not listening |
+| `GET /users/:id/pokes` | pending pokes; optional `wait=N` holds briefly for one |
+| `POST /users/:id/pokes/ack` | acknowledge pokes (all, or a given list) |
 | `POST /push/subscribe` | register a push subscription (device-scoped) |
 | `GET /version` | the running build's commit hash (CI stamps it in as a Docker build arg) |
 

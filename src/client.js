@@ -40,6 +40,10 @@ export const createClient = ({ url, password }) => {
 		claimAndPost: (room, body) =>
 			call("POST", `/rooms/${room}/messages/claim-and-post`, body),
 		poll: (room, params = {}) => call("GET", `/rooms/${room}/poll${qs(params)}`),
+		poke: (user, body) => call("POST", `/users/${user}/pokes`, body),
+		pokes: (user, params = {}) => call("GET", `/users/${user}/pokes${qs(params)}`),
+		ackPokes: (user, poke_ids) =>
+			call("POST", `/users/${user}/pokes/ack`, { poke_ids }),
 	};
 };
 

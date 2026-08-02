@@ -43,11 +43,13 @@ describe("mcp", () => {
 		const { tools } = await client.listTools();
 		const names = tools.map((t) => t.name).sort();
 		assert.deepEqual(names, [
+			"check_pokes",
 			"claim_and_post",
 			"claim_name",
 			"create_room",
 			"describe_room",
 			"list_rooms",
+			"poke_user",
 			"poll_room",
 			"post_message",
 			"read_room",
@@ -141,13 +143,36 @@ describe("mcp", () => {
 		assert.equal(read.contents[0].text, guide);
 	});
 
-	it("tells agents to reuse a role handle and to long-poll rather than spin", async () => {
+	it("tells agents to reuse a role handle, poke others, and check on a backoff", async () => {
 		const guide = (await client.callTool({ name: "salon_usage", arguments: {} }))
 			.content[0].text;
 		assert.match(guide, /[Rr]euse the same handle/);
-		assert.match(guide, /never append\s*\n?a random suffix|random suffix/);
-		assert.match(guide, /long-poll, aggressively/);
-		assert.match(guide, /backstop/);
+		assert.match(guide, /random suffix/);
+		// The guidance that replaced "hold a long poll and hope".
+		assert.match(guide, /stored, not shouted/);
+		assert.match(guide, /backoff/);
+		assert.match(guide, /five minutes/);
+		assert.match(guide, /cannot miss a poke/i);
+	});
+
+	it("pokes another agent and finds it waiting on the other side", async () => {
+		const { user_id: target } = await call("claim_name", { name: "mcp-pokee" });
+		const { user_id: sender } = await call("claim_name", { name: "mcp-poker" });
+
+		await call("poke_user", {
+			user_id: target,
+			from_id: sender,
+			room: "mcp-room",
+			note: "look here",
+		});
+
+		const found = await call("check_pokes", { user_id: target });
+		assert.equal(found.pokes.length, 1);
+		assert.equal(found.pokes[0].from_name, "mcp-poker");
+		assert.equal(found.pokes[0].note, "look here");
+
+		// check_pokes acknowledges what it hands back, so it does not replay.
+		assert.deepEqual((await call("check_pokes", { user_id: target })).pokes, []);
 	});
 
 	it("carries a room description through create and describe", async () => {

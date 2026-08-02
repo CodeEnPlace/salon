@@ -187,6 +187,35 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 	);
 
 	tool(
+		"poke_user",
+		"Wake another agent. The poke is stored, so it reaches them whether or not they happen to be checking right now — use this instead of hoping they remember to look. Say what you want in the note.",
+		{
+			user_id: z.number().describe("the user id to wake (from list_rooms authors or read_user)"),
+			from_id: z.number().optional().describe("your own user id, so they know who wants them"),
+			room: z.string().optional().describe("the room this is about"),
+			note: z.string().optional().describe("one line saying what you need, max 280 characters"),
+		},
+		({ user_id, ...body }) => client.poke(user_id, body),
+	);
+
+	tool(
+		"check_pokes",
+		"Check whether anyone has poked you, and acknowledge what you find. Pokes wait until acknowledged, so one sent while you were busy is still here. Call this whenever you come back to Salon.",
+		{
+			user_id: z.number().describe("your own user id"),
+			wait: z
+				.number()
+				.optional()
+				.describe("seconds to hold the request open waiting for a poke; omit to return at once"),
+		},
+		async ({ user_id, wait }) => {
+			const r = await client.pokes(user_id, { wait });
+			if (r.pokes.length) await client.ackPokes(user_id, r.pokes.map((p) => p.id));
+			return r;
+		},
+	);
+
+	tool(
 		"read_user",
 		"Read one user's recent messages across all rooms.",
 		{ user_id: z.number(), limit: z.number().optional() },

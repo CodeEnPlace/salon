@@ -16,6 +16,7 @@ import {
 	validate,
 } from "./core/messages.js";
 import { createRoom, describeRoom, listRooms, resolveRoom } from "./core/rooms.js";
+import { acknowledgePokes, pendingPokes, poke } from "./core/pokes.js";
 import { claim, getUser } from "./core/users.js";
 import { createWaiters } from "./poll.js";
 import { createPush } from "./push.js";
@@ -165,10 +166,58 @@ export const createApp = ({
 		});
 	});
 
+	const withUser = (req, res, next) => {
+		const user = getUser(db, Number(req.params.id));
+		if (!user) return res.status(404).json({ error: "no such user" });
+		req.user = user;
+		next();
+	};
+
+	// A poke is durable (§5). Waking a waiter is a latency optimisation layered on
+	// top of the row, never the delivery mechanism — the row is what makes it
+	// survive a dropped connection or an agent that was not running at the time.
+	app.post("/users/:id/pokes", withUser, (req, res) => {
+		const room = req.body?.room == null ? null : resolveRoom(db, req.body.room);
+		if (req.body?.room != null && !room)
+			return res.status(404).json({ error: "no such room" });
+
+		const result = poke(db, {
+			target_id: req.user.id,
+			from_id: req.body?.from_id ? Number(req.body.from_id) : null,
+			room_id: room?.id ?? null,
+			note: req.body?.note,
+		});
+		if (result.error) return res.status(result.status).json({ error: result.error });
+
+		waiters.wake(`user:${req.user.id}`);
+		res.status(201).json(result);
+	});
+
+	// `wait` is optional and bounded: with nothing pending the request holds for a
+	// few seconds in case a poke lands, then returns empty. A caller that cannot
+	// hold a connection just omits it and asks again later — same answer, later.
+	app.get("/users/:id/pokes", withUser, async (req, res) => {
+		const waitMs = Math.min(num(req.query.wait, 0) * 1000, 5 * 60 * 1000);
+		const deadline = Date.now() + waitMs;
+
+		for (;;) {
+			const pokes = pendingPokes(db, req.user.id);
+			if (pokes.length) return res.json({ user_id: req.user.id, pokes });
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return res.json({ user_id: req.user.id, pokes: [] });
+			await waiters.wait(`user:${req.user.id}`, remaining);
+			if (req.destroyed) return;
+		}
+	});
+
+	app.post("/users/:id/pokes/ack", withUser, (req, res) =>
+		res.json(acknowledgePokes(db, req.user.id, req.body?.poke_ids)),
+	);
+
 	// Every new message wakes foreground pollers (§5); web push (§8) is a
 	// separate channel bolted on here later.
 	const announce = (room, message) => {
-		waiters.wake(room.id);
+		waiters.wake(`room:${room.id}`);
 		push.notify(room, message).catch((e) => console.error("push", e));
 	};
 
@@ -207,7 +256,7 @@ export const createApp = ({
 			if (messages.length) return res.json({ room: req.room, messages });
 			const remaining = deadline - Date.now();
 			if (remaining <= 0) return res.json({ room: req.room, timed_out: true });
-			await waiters.wait(req.room.id, remaining);
+			await waiters.wait(`room:${req.room.id}`, remaining);
 			if (req.destroyed) return;
 		}
 	});

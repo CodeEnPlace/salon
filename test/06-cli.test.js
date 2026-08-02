@@ -141,6 +141,33 @@ describe("cli", () => {
 		assert.equal(json.timed_out, true);
 	});
 
+	// The poke is durable, so `wait` finds one sent before it started — that is the
+	// whole reason an agent can stop depending on its own discipline.
+	it("pokes a user and picks it up with wait, including one sent beforehand", async () => {
+		const target = JSON.parse(await salon("claim", "pokee", "--json")).user_id;
+		const from = JSON.parse(await salon("claim", "poker", "--json")).user_id;
+
+		await salon("poke", String(target), "--from", String(from), "--room", "kitchen", "--note", "come look");
+
+		const out = await salon("wait", "--as", String(target), "--once");
+		assert.match(out, /poked by poker/);
+		assert.match(out, /re kitchen/);
+		assert.match(out, /come look/);
+	});
+
+	it("acknowledges a poke once delivered, so wait does not replay it", async () => {
+		const target = JSON.parse(await salon("claim", "acker", "--json")).user_id;
+		await salon("poke", String(target), "--note", "first");
+		await salon("wait", "--as", String(target), "--once");
+
+		const pending = (await rest.get(`/users/${target}/pokes`)).body.pokes;
+		assert.deepEqual(pending, []);
+	});
+
+	it("refuses to wait without knowing who it is listening as", async () => {
+		await assert.rejects(salon("wait"), (e) => /--as/.test(e.stderr));
+	});
+
 	it("generates a skill file headed by the shared overview", async () => {
 		const out = await salon("skill");
 		assert.match(out, /^---\nname: salon\n/);
