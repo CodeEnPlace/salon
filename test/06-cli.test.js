@@ -102,6 +102,7 @@ describe("cli", () => {
 				"bootstrapped",
 				"first words",
 				"--json",
+				"--no-watch",
 			),
 		);
 		assert.ok(Number.isInteger(json.user_id));
