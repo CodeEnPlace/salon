@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import { api, startServer } from "./harness.js";
 
 const exec = promisify(execFile);
 const CLI = new URL("../bin/salon.js", import.meta.url).pathname;
+
+const hasTmux = () =>
+	(process.env.PATH ?? "")
+		.split(":")
+		.some((dir) => dir && existsSync(`${dir}/tmux`));
 
 describe("cli", () => {
 	let server;
@@ -167,6 +173,40 @@ describe("cli", () => {
 	it("refuses to wait without knowing who it is listening as", async () => {
 		await assert.rejects(salon("wait"), (e) => /--as/.test(e.stderr));
 	});
+
+	// This is the one command whose whole job happens outside the process, so
+	// asserting on its arguments would prove nothing. Drive a real pane instead.
+	it(
+		"types a poke into a real tmux pane",
+		{ skip: hasTmux() ? false : "tmux not installed" },
+		async () => {
+			const target = JSON.parse(await salon("claim", "injectee", "--json")).user_id;
+			const session = `salon-test-${target}`;
+			await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
+			// `cat` echoes whatever is typed at it, so the pane contents are proof
+			// the keystrokes actually arrived rather than just being sent.
+			await exec("tmux", ["new-session", "-d", "-s", session, "-x", "120", "-y", "20", "cat"]);
+
+			try {
+				const { stdout: pane } = await exec("tmux", [
+					"list-panes",
+					"-t",
+					session,
+					"-F",
+					"#{pane_id}",
+				]);
+				const waiting = salon("tmux", "--as", String(target), "--pane", pane.trim(), "--once");
+				await new Promise((r) => setTimeout(r, 300));
+				await salon("poke", String(target), "--note", "typed into a pane");
+				await waiting;
+
+				const { stdout: contents } = await exec("tmux", ["capture-pane", "-t", pane.trim(), "-p"]);
+				assert.match(contents, /poked.*typed into a pane/);
+			} finally {
+				await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
+			}
+		},
+	);
 
 	it("generates a skill file headed by the shared overview", async () => {
 		const out = await salon("skill");
