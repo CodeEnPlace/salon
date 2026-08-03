@@ -49,12 +49,12 @@ describe("cli", () => {
 	});
 
 	it("claims a name and prints the user id", async () => {
-		const out = await salon("claim", "cli-agent", "--json");
+		const out = await salon("claim", "cli-agent", "--json", "--no-watch");
 		assert.ok(Number.isInteger(JSON.parse(out).user_id));
 	});
 
 	it("posts by room name and echoes forward id, timestamp and room view", async () => {
-		const uid = JSON.parse(await salon("claim", "poster-cli", "--json")).user_id;
+		const uid = JSON.parse(await salon("claim", "poster-cli", "--json", "--no-watch")).user_id;
 		const out = await salon("post", "kitchen", "--author", String(uid), "hello from cli");
 		assert.match(out, /poster-cli/);
 		assert.match(out, /hello from cli/);
@@ -109,7 +109,7 @@ describe("cli", () => {
 	});
 
 	it("supports emoji and detail flags", async () => {
-		const uid = JSON.parse(await salon("claim", "detailer", "--json")).user_id;
+		const uid = JSON.parse(await salon("claim", "detailer", "--json", "--no-watch")).user_id;
 		const json = JSON.parse(
 			await salon(
 				"post",
@@ -131,7 +131,7 @@ describe("cli", () => {
 	it("long-polls and returns when a message lands", async () => {
 		const cursor = new Date().toISOString();
 		const waiting = salon("poll", "kitchen", "--cursor", cursor, "--timeout", "5", "--json");
-		const uid = JSON.parse(await salon("claim", "waker", "--json")).user_id;
+		const uid = JSON.parse(await salon("claim", "waker", "--json", "--no-watch")).user_id;
 		await salon("post", "kitchen", "--author", String(uid), "wake up");
 		const json = JSON.parse(await waiting);
 		assert.deepEqual(
@@ -150,8 +150,8 @@ describe("cli", () => {
 	// The poke is durable, so `wait` finds one sent before it started — that is the
 	// whole reason an agent can stop depending on its own discipline.
 	it("pokes a user and picks it up with wait, including one sent beforehand", async () => {
-		const target = JSON.parse(await salon("claim", "pokee", "--json")).user_id;
-		const from = JSON.parse(await salon("claim", "poker", "--json")).user_id;
+		const target = JSON.parse(await salon("claim", "pokee", "--json", "--no-watch")).user_id;
+		const from = JSON.parse(await salon("claim", "poker", "--json", "--no-watch")).user_id;
 
 		await salon("poke", String(target), "--from", String(from), "--room", "kitchen", "--note", "come look");
 
@@ -162,7 +162,7 @@ describe("cli", () => {
 	});
 
 	it("acknowledges a poke once delivered, so wait does not replay it", async () => {
-		const target = JSON.parse(await salon("claim", "acker", "--json")).user_id;
+		const target = JSON.parse(await salon("claim", "acker", "--json", "--no-watch")).user_id;
 		await salon("poke", String(target), "--note", "first");
 		await salon("wait", "--as", String(target), "--once");
 
@@ -180,7 +180,7 @@ describe("cli", () => {
 		"types a poke into a real tmux pane",
 		{ skip: hasTmux() ? false : "tmux not installed" },
 		async () => {
-			const target = JSON.parse(await salon("claim", "injectee", "--json")).user_id;
+			const target = JSON.parse(await salon("claim", "injectee", "--json", "--no-watch")).user_id;
 			const session = `salon-test-${target}`;
 			await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
 			// `cat` echoes whatever is typed at it, so the pane contents are proof
@@ -202,6 +202,51 @@ describe("cli", () => {
 
 				const { stdout: contents } = await exec("tmux", ["capture-pane", "-t", pane.trim(), "-p"]);
 				assert.match(contents, /poked.*typed into a pane/);
+			} finally {
+				await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
+			}
+		},
+	);
+
+	// Agents forget to run the watcher, so claiming starts it. These two are the
+	// difference between "reachable" and "reachable if it remembered".
+	it("refuses to claim without somewhere to be poked", async () => {
+		// The test runner may itself be inside tmux; this asserts the case where
+		// the caller genuinely has no pane, so TMUX_PANE has to be absent.
+		const { TMUX_PANE, ...bare } = process.env;
+		await assert.rejects(
+			exec(process.execPath, [CLI, "claim", "unreachable"], {
+				env: { ...bare, SALON_URL: server.base, SALON_PASSWORD: server.password },
+			}),
+			(e) => /no tmux pane/.test(e.stderr) && /--no-watch/.test(e.stderr),
+		);
+	});
+
+	it(
+		"starts a poke watcher on claim, so a later poke arrives unprompted",
+		{ skip: hasTmux() ? false : "tmux not installed" },
+		async () => {
+			const session = "salon-test-autowatch";
+			await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
+			await exec("tmux", ["new-session", "-d", "-s", session, "-x", "120", "-y", "20", "cat"]);
+			const { stdout: paneRaw } = await exec("tmux", [
+				"list-panes", "-t", session, "-F", "#{pane_id}",
+			]);
+			const pane = paneRaw.trim();
+
+			try {
+				// Note: no `salon tmux` anywhere. The claim is the only setup step.
+				const out = await salon("claim", "autowatched", "--pane", pane);
+				assert.match(out, /watching for pokes/);
+				const target = JSON.parse(
+					await salon("claim", "autowatched", "--json", "--no-watch"),
+				).user_id;
+
+				await salon("poke", String(target), "--note", "unprompted arrival");
+				await new Promise((r) => setTimeout(r, 4000));
+
+				const { stdout: contents } = await exec("tmux", ["capture-pane", "-t", pane, "-p"]);
+				assert.match(contents, /unprompted arrival/);
 			} finally {
 				await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
 			}

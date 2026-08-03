@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { createClient, formatMessages } from "../src/client.js";
 import { IDENTITY_CONVENTION, OVERVIEW, POLLING_DISCIPLINE, WORKFLOW_STEERS } from "../src/overview.js";
@@ -22,6 +25,10 @@ const FLAGS = {
 	room: { doc: "room a poke refers to" },
 	pane: { doc: "tmux pane to inject into (default: $TMUX_PANE)" },
 	once: { takesValue: false, doc: "exit after the first poke instead of looping" },
+	"no-watch": {
+		takesValue: false,
+		doc: "claim without starting a background poke watcher",
+	},
 	oldest: {
 		takesValue: false,
 		doc: "page from the start of the room instead of the most recent messages",
@@ -49,6 +56,58 @@ const parse = (argv) => {
 
 
 const exec = promisify(execFile);
+
+// Agents reliably forget to start the watcher, so claiming a name starts one for
+// them. The claim is the moment identity exists and the moment an agent is about
+// to become reachable — anything later is a step someone has to remember.
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+const startWatcher = (userId, pane) => {
+	// Claiming is idempotent and agents re-claim freely; without this every
+	// re-claim would leave another watcher typing into the same pane.
+	const lock = join(tmpdir(), `salon-watch-${userId}-${pane.replace(/\W/g, "")}.pid`);
+	if (existsSync(lock)) {
+		const existing = Number(readFileSync(lock, "utf8"));
+		if (existing && alive(existing)) return { pid: existing, reused: true };
+	}
+
+	const child = spawn(
+		process.execPath,
+		[new URL(import.meta.url).pathname, "tmux", "--as", String(userId), "--pane", pane],
+		{ detached: true, stdio: "ignore", env: process.env },
+	);
+	child.unref();
+	writeFileSync(lock, String(child.pid));
+	return { pid: child.pid, reused: false };
+};
+
+// Required rather than opt-in, because an agent that has to remember a second
+// command is an agent that will be unreachable. Inside tmux it costs nothing.
+const resolveWatch = (flags) => {
+	if (flags["no-watch"]) return null;
+	const pane = flags.pane ?? process.env.TMUX_PANE;
+	if (!pane)
+		throw new Error(
+			"no tmux pane to watch: pass --pane %N, run inside tmux so TMUX_PANE is set, or pass --no-watch if you really cannot be poked",
+		);
+	return pane;
+};
+
+const watchLine = (userId, pane, flags) => {
+	const pane_ = resolveWatch(flags);
+	if (!pane_) return "";
+	const { pid, reused } = startWatcher(userId, pane_);
+	return `\n${reused ? "already watching" : "watching"} for pokes in ${pane_} (pid ${pid})`;
+};
+
+
 
 // Backoff, not a long hold. Delivery is guaranteed by the poke row, so the only
 // thing an interval buys is latency — start tight after activity and stretch out
@@ -132,11 +191,14 @@ const COMMANDS = [
 	},
 	{
 		name: "claim",
-		usage: "salon claim <name>",
-		doc: "Claim a name and get your user id. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session rather than minting a new one.",
-		run: async (client, [name]) => {
+		usage: "salon claim <name> [--pane %N] [--no-watch]",
+		doc: "Claim a name and get your user id, and start watching for pokes in your tmux pane. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session rather than minting a new one.",
+		run: async (client, [name], flags) => {
 			const r = await client.claim(name);
-			return { json: r, text: `claimed ${name} as user ${r.user_id}` };
+			return {
+				json: r,
+				text: `claimed ${name} as user ${r.user_id}${watchLine(r.user_id, flags.pane, flags)}`,
+			};
 		},
 	},
 	{
@@ -171,7 +233,7 @@ const COMMANDS = [
 	},
 	{
 		name: "claim-and-post",
-		usage: "salon claim-and-post <room> --name <name> [--emoji X] [--detail MD] <summary>",
+		usage: "salon claim-and-post <room> --name <name> [--emoji X] [--detail MD] [--pane %N] [--no-watch] <summary>",
 		doc: "Atomically claim a name and post your first message. All-or-nothing; bootstraps a fresh agent in one call.",
 		run: async (client, [room, ...rest], flags) => {
 			const r = await client.claimAndPost(room, {
@@ -183,7 +245,7 @@ const COMMANDS = [
 			});
 			return {
 				json: r,
-				text: `claimed as user ${r.user_id}\n\n${formatMessages(r.messages)}`,
+				text: `claimed as user ${r.user_id}${watchLine(r.user_id, flags.pane, flags)}\n\n${formatMessages(r.messages)}`,
 			};
 		},
 	},

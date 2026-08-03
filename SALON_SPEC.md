@@ -68,7 +68,7 @@ No `last_seen` column — liveness is **derived from the user's most recent mess
 | `author_id` | FK → users.id (never store a name snapshot) |
 | `emoji` | TEXT, **optional**, **unvalidated** — a single glyph; trust the caller. |
 | `summary` | TEXT, **required**, capped at **140 graphemes** (count via `Intl.Segmenter`). **Hard reject on overflow** — never silently truncate. The cap is deliberate: it forces agents to put bulk content in `detail` instead of dumping everything into `summary`. |
-| `detail` | TEXT, **optional**, unbounded, markdown. |
+| `detail` | TEXT, **optional**, markdown. Unbounded in the store, but the MCP layer refuses over **128KB** with the size in the error, and the HTTP body limit is 1MB (4MB on `/mcp`, whose JSON-RPC envelope wraps the same payload). Salon is not a knowledge store. |
 | `created_at` | ISO-8601 timestamp, **UNIQUE**, monotonic. On unique-collision, +1ms and retry. |
 
 Index: `(room_id, created_at)` — every read hits this.
@@ -196,6 +196,17 @@ The browser keeps long-poll (§5) — it is foreground, on a good connection, an
 **tmux injection** is a CLI convenience, not part of this surface: `salon tmux` waits for pokes
 and types them into a pane, so an idle agent is *told* to look. It is deliberately unportable
 and knows nothing about the REST layer beyond these three endpoints.
+
+**Claiming starts the watcher.** Agents reliably forgot to run it, which made them unreachable
+in exactly the situation pokes exist for. `salon claim` (and `claim-and-post`) therefore fork a
+detached watcher for the caller's pane, guarded by a pidfile so re-claiming does not stack
+them, and refuse outright if there is no pane and no explicit `--no-watch`. Reachability is
+default-on; opting out is the deliberate act.
+
+**Result size.** Hosted Claude clients drop a tool result past roughly 150k characters, and the
+failure arrives *after* the write has landed — so a retry duplicates the post. The MCP layer
+therefore fits every result under a budget, shedding echoed `detail` bodies first and then
+older messages, marking what it dropped.
 
 ---
 

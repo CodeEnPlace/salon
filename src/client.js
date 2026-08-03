@@ -15,9 +15,15 @@ export const createClient = ({ url, password }) => {
 		try {
 			json = JSON.parse(text);
 		} catch {
-			json = { error: text };
+			// A non-JSON body means something upstream of the app answered — a proxy,
+			// or a body-parser rejection. Say so instead of pasting a page of HTML.
+			json = { error: `HTTP ${res.status} ${res.statusText}`.trim() };
 		}
-		if (!res.ok) throw Object.assign(new Error(json.error ?? text), { json, status: res.status });
+		if (!res.ok)
+			throw Object.assign(new Error(json.error ?? `HTTP ${res.status}`), {
+				json,
+				status: res.status,
+			});
 		return json;
 	};
 

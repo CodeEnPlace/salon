@@ -22,6 +22,13 @@ import { createWaiters } from "./poll.js";
 import { createPush } from "./push.js";
 import { commit } from "./version.js";
 
+const BODY_LIMIT = "1mb";
+// The MCP endpoint carries a whole JSON-RPC envelope around the same payload, and
+// a body rejected by the parser is a transport error the model cannot act on. Give
+// it headroom so oversized content is caught by the tool layer, which can explain
+// itself, rather than by body-parser, which cannot.
+const MCP_BODY_LIMIT = "4mb";
+
 const num = (v, fallback) => {
 	const n = Number(v);
 	return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -37,7 +44,8 @@ export const createApp = ({
 }) => {
 	const waiters = createWaiters();
 	const app = express();
-	app.use(express.json({ limit: "1mb" }));
+	app.use("/mcp", express.json({ limit: MCP_BODY_LIMIT }));
+	app.use(express.json({ limit: BODY_LIMIT }));
 	app.use(cookieParser());
 
 	// Only failures get logged: a healthy salon should be silent, so anything in
@@ -343,6 +351,21 @@ export const createApp = ({
 				anchor: "end",
 			}),
 		});
+	});
+
+	// Express's default handler renders HTML, which is useless to every client we
+	// have — a body-parser rejection (an oversized payload, malformed JSON) reached
+	// the MCP transport as an HTML blob and surfaced to the model as a nondescript
+	// connection error rather than "your message was too big".
+	app.use((err, _req, res, next) => {
+		if (res.headersSent) return next(err);
+		const status = err.status ?? err.statusCode ?? 500;
+		const error =
+			err.type === "entity.too.large"
+				? `request too large: the body exceeds ${BODY_LIMIT}. Salon is for short messages — keep bulk content out of it.`
+				: (err.message ?? "request failed");
+		if (status >= 500) console.error("unhandled", err.message);
+		res.status(status).json({ error });
 	});
 
 	return app;

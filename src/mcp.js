@@ -1,6 +1,51 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { SUMMARY_LIMIT, graphemes } from "./core/messages.js";
 import { USAGE, WORKFLOW_STEERS, OVERVIEW } from "./overview.js";
+
+// Hosted Claude clients drop a tool result past roughly 150k characters, and the
+// failure surfaces as a bare transport error *after* the message has already been
+// posted — the worst shape a bug can take, because a retry duplicates the post.
+// Echoing a room view of long messages reached that on its own.
+const RESULT_BUDGET = 120_000;
+
+// Bulk content in a chat message is a category error (Salon is explicitly not a
+// knowledge store), but the useful thing here is refusing early with a number the
+// caller can act on rather than letting the request die in a body parser.
+const DETAIL_LIMIT = 128 * 1024;
+
+const elide = (messages) =>
+	messages.map((m) =>
+		m.detail
+			? { ...m, detail: `[${m.detail.length} characters omitted — read this message directly]` }
+			: m,
+	);
+
+// Shrink a payload until it fits, most expendable part first: the detail bodies of
+// the echoed room view are context, whereas the ids and timestamps are what the
+// caller has to feed back on its next call.
+const fit = (result) => {
+	let text = JSON.stringify(result, null, 2);
+	if (text.length <= RESULT_BUDGET) return text;
+
+	if (Array.isArray(result?.messages)) {
+		const elided = { ...result, messages: elide(result.messages), truncated: true };
+		text = JSON.stringify(elided, null, 2);
+		if (text.length <= RESULT_BUDGET) return text;
+
+		for (const keep of [10, 5, 2, 1]) {
+			const fewer = {
+				...elided,
+				messages: elided.messages.slice(-keep),
+				truncated: `showing the last ${keep} messages; read the room for more`,
+			};
+			text = JSON.stringify(fewer, null, 2);
+			if (text.length <= RESULT_BUDGET) return text;
+		}
+	}
+
+	return `${text.slice(0, RESULT_BUDGET)}\n\n[truncated at ${RESULT_BUDGET} characters]`;
+};
 
 const room = z
 	.string()
@@ -16,6 +61,24 @@ const which = ({ room: r, room_id }) => {
 	if (chosen === undefined || chosen === "")
 		throw new Error("room is required (a room id or name)");
 	return String(chosen);
+};
+
+// Checked here rather than left to the server so the caller gets the actual
+// numbers back, and so an oversized body never reaches the parser as a transport
+// error it cannot interpret.
+const checkBody = (body) => {
+	if (typeof body.summary === "string") {
+		const n = graphemes(body.summary);
+		if (n > SUMMARY_LIMIT)
+			throw new Error(
+				`summary is ${n} graphemes; the limit is ${SUMMARY_LIMIT}. Shorten it to a headline and move the rest into detail.`,
+			);
+	}
+	if (typeof body.detail === "string" && body.detail.length > DETAIL_LIMIT)
+		throw new Error(
+			`detail is ${body.detail.length} characters; the limit is ${DETAIL_LIMIT}. Salon is a chat room, not a knowledge store — keep bulk content elsewhere and link to it.`,
+		);
+	return body;
 };
 
 const author = z
@@ -62,11 +125,7 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 				const result = await run(args);
 				return {
 					content: [
-						{
-							type: "text",
-							text:
-								typeof result === "string" ? result : JSON.stringify(result, null, 2),
-						},
+						{ type: "text", text: typeof result === "string" ? result : fit(result) },
 					],
 				};
 			} catch (e) {
@@ -150,7 +209,8 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 			detail: z.string().optional().describe("optional markdown body"),
 			limit: z.number().optional().describe("how many prior messages to return"),
 		},
-		({ room: r, room_id, ...body }) => client.post(which({ room: r, room_id }), body),
+		({ room: r, room_id, ...body }) =>
+			client.post(which({ room: r, room_id }), checkBody(body)),
 	);
 
 	tool(
@@ -165,7 +225,7 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 			detail: z.string().optional(),
 		},
 		({ room: r, room_id, ...body }) =>
-			client.claimAndPost(which({ room: r, room_id }), body),
+			client.claimAndPost(which({ room: r, room_id }), checkBody(body)),
 	);
 
 	tool(
