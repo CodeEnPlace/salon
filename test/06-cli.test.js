@@ -254,6 +254,47 @@ describe("cli", () => {
 		},
 	);
 
+	// A detached watcher has nobody to notice it has become pointless: three were
+	// left spinning against exited servers before this existed.
+	it(
+		"stops watching once its pane is gone",
+		{ skip: hasTmux() ? false : "tmux not installed" },
+		async () => {
+			const session = "salon-test-orphan";
+			await exec("tmux", ["kill-session", "-t", session]).catch(() => {});
+			await exec("tmux", ["new-session", "-d", "-s", session, "-x", "80", "-y", "10", "cat"]);
+			const { stdout: paneRaw } = await exec("tmux", [
+				"list-panes", "-t", session, "-F", "#{pane_id}",
+			]);
+			const pane = paneRaw.trim();
+
+			const target = JSON.parse(
+				await salon("claim", "orphaned", "--json", "--no-watch"),
+			).user_id;
+
+			// A short hold so the check between attempts comes round quickly; in real
+			// use it is 25s, so a closed pane is noticed within about that long.
+			const watcher = exec(process.execPath, [CLI, "tmux", "--as", String(target), "--pane", pane], {
+				env: {
+					...process.env,
+					SALON_URL: server.base,
+					SALON_PASSWORD: server.password,
+					SALON_POKE_HOLD: "1",
+				},
+			});
+			await new Promise((r) => setTimeout(r, 500));
+			await exec("tmux", ["kill-session", "-t", session]);
+
+			// Exits on its own rather than needing to be killed.
+			await Promise.race([
+				watcher,
+				new Promise((_, reject) =>
+					setTimeout(() => reject(new Error("watcher outlived its pane")), 20000),
+				),
+			]);
+		},
+	);
+
 	it("generates a skill file headed by the shared overview", async () => {
 		const out = await salon("skill");
 		assert.match(out, /^---\nname: salon\n/);

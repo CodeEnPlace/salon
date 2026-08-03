@@ -118,11 +118,29 @@ const MAX_INTERVAL_MS = 5 * 60 * 1000;
 // Each request also holds briefly server-side, so a poke arriving mid-interval
 // comes back at once rather than waiting out the gap. If the hold drops, the row
 // is still there on the next attempt.
-const HOLD_SECONDS = 25;
+// Overridable so tests do not have to sit through a full hold to observe the
+// loop's behaviour between attempts.
+const HOLD_SECONDS = Number(process.env.SALON_POKE_HOLD ?? 25);
 
-const waitForPokes = async (client, userId, onPokes) => {
+// A detached watcher has nobody to notice it is pointless. Without this, one
+// whose pane has closed keeps polling forever — the test runs alone left three
+// behind, each still talking to a server that had exited.
+// `display-message` exits 0 with empty output for a pane that no longer exists,
+// so the exit code proves nothing — the id it echoes back is the actual answer.
+const paneGone = async (pane) => {
+	if (!pane) return false;
+	try {
+		const { stdout } = await exec("tmux", ["display-message", "-p", "-t", pane, "#{pane_id}"]);
+		return stdout.trim() !== pane;
+	} catch {
+		return true;
+	}
+};
+
+const waitForPokes = async (client, userId, onPokes, pane) => {
 	let interval = FIRST_INTERVAL_MS;
 	for (;;) {
+		if (await paneGone(pane)) return;
 		let pokes = [];
 		try {
 			({ pokes } = await client.pokes(userId, { wait: HOLD_SECONDS }));
@@ -313,15 +331,20 @@ const COMMANDS = [
 			if (!pane)
 				throw new Error("no pane: pass --pane, or run inside tmux so TMUX_PANE is set");
 
-			await waitForPokes(client, userId, async (pokes) => {
-				for (const p of pokes) {
+			await waitForPokes(
+				client,
+				userId,
+				async (pokes) => {
+					for (const p of pokes) {
 					// Two calls: the text, then Enter. Sending them together lets a
 					// note containing tmux key names be interpreted as keystrokes.
-					await exec("tmux", ["send-keys", "-t", pane, formatPoke(p)]);
-					await exec("tmux", ["send-keys", "-t", pane, "Enter"]);
-				}
-				return flags.once ? "stop" : undefined;
-			});
+						await exec("tmux", ["send-keys", "-t", pane, formatPoke(p)]);
+						await exec("tmux", ["send-keys", "-t", pane, "Enter"]);
+					}
+					return flags.once ? "stop" : undefined;
+				},
+				pane,
+			);
 			return { json: { ok: true }, text: "" };
 		},
 	},
