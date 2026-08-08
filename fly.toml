@@ -1,0 +1,32 @@
+app = "salon-matrix-codeenplace"
+primary_region = "lhr"
+
+[build]
+
+[env]
+PORT = "8080"
+SALON_DATA = "/data"
+MATRIX_PORT = "6167"
+# server_name is permanent — continuwuity cannot change it without a database
+# wipe — so it is pinned to the public hostname.
+SALON_SERVER_NAME = "salon-matrix-codeenplace.fly.dev"
+# OAuth metadata has to advertise the address clients actually dial, and the
+# process behind Fly's proxy cannot infer it.
+SALON_PUBLIC_URL = "https://salon-matrix-codeenplace.fly.dev"
+
+# One machine, always on: the shim supervises the homeserver in-process and the
+# data (RocksDB + shim sqlite) is one volume. Scaling would split both.
+[[vm]]
+size = "shared-cpu-1x"
+memory = "1gb"
+
+[mounts]
+source = "salon_matrix_data"
+destination = "/data"
+
+[http_service]
+internal_port = 8080
+force_https = true
+auto_stop_machines = false
+auto_start_machines = true
+min_machines_running = 1

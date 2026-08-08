@@ -1,0 +1,23 @@
+{
+  "name": "salon-matrix",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "salon-matrix": "./bin/salon.js"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test --test-concurrency=1 'test/**/*.test.js'"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "better-sqlite3": "^11.10.0",
+    "express": "^4.21.2",
+    "marked": "^18.0.7",
+    "zod": "^4.4.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
