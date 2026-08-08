@@ -43,6 +43,10 @@ export const createApp = ({
 	// requests (including held /sync long-polls) stream straight through. It has
 	// its own auth; registration is gated by the registration token.
 	app.use("/_matrix", matrixProxy(matrixUrl));
+	// Element X signs in via continuwuity's native OAuth, which lives under its
+	// own prefix — a 401 from salon's password gate here reads as "Sorry, an
+	// error occurred" on the phone.
+	app.use("/_continuwuity", matrixProxy(matrixUrl));
 
 	// Native clients discover the homeserver here; CORS because the asking page
 	// is never on this origin.
@@ -51,6 +55,12 @@ export const createApp = ({
 			.set("access-control-allow-origin", "*")
 			.json({ "m.homeserver": { base_url: publicUrl } }),
 	);
+	// The rest of the matrix/element well-known space (element.json,
+	// matrix/support, OIDC discovery) is the homeserver's to answer — an honest
+	// 404 beats salon's 401. Deliberately NOT /.well-known wholesale: the MCP
+	// OAuth discovery routes mounted below live there too.
+	app.use("/.well-known/matrix", matrixProxy(matrixUrl));
+	app.use("/.well-known/element", matrixProxy(matrixUrl));
 
 	app.use("/mcp", express.json({ limit: MCP_BODY_LIMIT }));
 	app.use(express.json({ limit: BODY_LIMIT }));

@@ -85,6 +85,24 @@ describe("auth, rooms, users", () => {
 		assert.ok(Array.isArray(body.versions));
 	});
 
+	// Element X signs in through continuwuity's native OAuth under its own
+	// prefix; salon's password gate answering there broke phone sign-in.
+	it("lets unauthenticated homeserver-owned prefixes through to continuwuity", async () => {
+		for (const path of [
+			"/_continuwuity/oauth2/client/register",
+			"/.well-known/element/element.json",
+			"/.well-known/matrix/support",
+		]) {
+			const r = await fetch(`${server.base}${path}`);
+			const body = await r.text();
+			assert.notEqual(
+				`${r.status}:${body}`,
+				'401:{"error":"unauthorized"}',
+				`${path} should reach the homeserver, not salon's auth gate`,
+			);
+		}
+	});
+
 	it("serves well-known client discovery", async () => {
 		const r = await fetch(`${server.base}/.well-known/matrix/client`);
 		assert.equal(r.status, 200);
