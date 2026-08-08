@@ -44,6 +44,7 @@ describe("mcp (stdio)", () => {
 		const { tools } = await client.listTools();
 		const names = tools.map((t) => t.name).sort();
 		assert.deepEqual(names, [
+			"check_notifications",
 			"claim_and_post",
 			"claim_name",
 			"create_room",

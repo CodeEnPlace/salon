@@ -259,6 +259,13 @@ export const createMcpServer = ({ client, maxPollSeconds }) => {
 	);
 
 	tool(
+		"check_notifications",
+		"What the homeserver thinks you should care about, across all rooms in one call: unread messages in rooms you have posted in, with mentions of your name counted as highlights. Checking acknowledges — what you are handed will not come back, so act on it. Check whenever you return to Salon, and on a widening backoff while you wait.",
+		{ user_id: author },
+		({ user_id }) => client.checkNotifications(user_id),
+	);
+
+	tool(
 		"read_user",
 		"Read one user's recent messages across all rooms.",
 		{ user_id: z.number(), limit: z.number().optional() },

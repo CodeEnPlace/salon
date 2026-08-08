@@ -146,6 +146,12 @@ export const createApp = ({
 		res.json(await salon.claim(req.body?.name, { fresh: Boolean(req.body?.fresh) })),
 	));
 
+	// Checking acknowledges (a read receipt resets the homeserver's counts), so
+	// this is a POST-shaped act on a GET-shaped question; POST it is.
+	app.post("/users/:id/notifications/check", wrap(async (req, res) =>
+		res.json(await salon.checkNotifications(req.params.id)),
+	));
+
 	app.get("/users/:id/messages", wrap(async (req, res) => {
 		const result = await salon.userMessages(req.params.id, num(req.query.limit, 50));
 		if (!result) return res.status(404).json({ error: "no such user" });

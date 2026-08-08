@@ -289,11 +289,18 @@ export const createSalon = async ({
 		const account = tokenFor(author_id);
 
 		const text = `${emoji ? `${emoji} ` : ""}${summary}${detail ? `\n\n${detail}` : ""}`;
+		// "@name" becomes an intentional Matrix mention when the name is a known
+		// account — that is what turns a passing reference into a highlight on the
+		// other end's notifications.
+		const mentioned = [...new Set([...text.matchAll(/@([a-z0-9][a-z0-9._-]*)/g)].map((m) => m[1]))]
+			.map((name) => byName.get(name)?.mxid)
+			.filter(Boolean);
 		const { event_id } = await sendAs(account, room, "m.room.message", {
 			msgtype: "m.text",
 			body: text,
 			format: "org.matrix.custom.html",
 			formatted_body: marked.parse(text),
+			...(mentioned.length ? { "m.mentions": { user_ids: mentioned } } : {}),
 			"com.salon.summary": summary,
 			...(emoji ? { "com.salon.emoji": emoji } : {}),
 			...(detail ? { "com.salon.detail": detail } : {}),
@@ -361,6 +368,47 @@ export const createSalon = async ({
 		}
 	};
 
+	// The homeserver's push rules already decide what a user should care about —
+	// every message in their rooms, with mentions of their name as highlights —
+	// and /sync carries the verdict as per-room unread counts. (The dedicated
+	// /notifications feed would be neater, but continuwuity 404s it.) Checking
+	// acknowledges: an m.read receipt resets the counts, so what you have been
+	// handed does not come back — the check_pokes discipline.
+	const checkNotifications = async (author_id) => {
+		const account = tokenFor(author_id);
+		const filter = {
+			room: {
+				timeline: { limit: 1 },
+				state: { types: [] },
+				ephemeral: { types: [] },
+			},
+			presence: { types: [] },
+			account_data: { types: [] },
+		};
+		const s = await matrix.sync(account.access_token, { timeout: 0, filter });
+		const out = [];
+		for (const [roomId, data] of Object.entries(s.rooms?.join ?? {})) {
+			const count = data.unread_notifications?.notification_count ?? 0;
+			if (!count) continue;
+			// Rooms salon does not know (the homeserver's admin room, anything made
+			// outside the shim) have no salon identity to render.
+			const row = db.prepare("SELECT * FROM rooms WHERE room_id = ?").get(roomId);
+			if (!row) continue;
+			const messages = (await read(row, { limit: Math.min(count + 5, 50) }))
+				.filter((m) => m.author_id !== account.id)
+				.slice(-count);
+			const latest = data.timeline?.events?.at(-1)?.event_id ?? messages.at(-1)?.id;
+			if (latest) await matrix.receipt(account.access_token, roomId, latest);
+			out.push({
+				room: roomView(row),
+				notification_count: count,
+				highlight_count: data.unread_notifications?.highlight_count ?? 0,
+				messages,
+			});
+		}
+		return { notifications: out };
+	};
+
 	const userMessages = async (author_id, limit = 50) => {
 		const account = byId.get(Number(author_id));
 		if (!account) return null;
@@ -386,6 +434,7 @@ export const createSalon = async ({
 		claimAndPost,
 		react,
 		poll,
+		checkNotifications,
 		userMessages,
 		ensureAccount,
 		accountById: (id) => byId.get(Number(id)),

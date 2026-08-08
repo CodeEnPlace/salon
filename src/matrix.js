@@ -100,6 +100,13 @@ export const createMatrix = ({ url }) => {
 				{ token },
 			),
 
+		receipt: (token, roomId, eventId) =>
+			call(
+				"POST",
+				`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+				{ token, body: {} },
+			),
+
 		sync: (token, { since, timeout = 0, filter } = {}) =>
 			call(
 				"GET",

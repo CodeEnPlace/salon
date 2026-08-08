@@ -39,6 +39,7 @@ export const createClient = ({ url, password }) => {
 			call("POST", `/rooms/${room}/description`, { description }),
 		claim: (name, fresh) => call("POST", "/users", { name, fresh }),
 		userMessages: (id, limit) => call("GET", `/users/${id}/messages${qs({ limit })}`),
+		checkNotifications: (id) => call("POST", `/users/${id}/notifications/check`),
 		read: (room, params = {}) => call("GET", `/rooms/${room}/messages${qs(params)}`),
 		post: (room, body) => call("POST", `/rooms/${room}/messages`, body),
 		claimAndPost: (room, body) =>

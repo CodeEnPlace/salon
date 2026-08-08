@@ -187,6 +187,25 @@ const COMMANDS = [
 		},
 	},
 	{
+		name: "notifications",
+		usage: "salon notifications <user_id>",
+		doc: "What the homeserver thinks you should care about, across all rooms in one call: unread messages, mentions counted as highlights. Checking acknowledges — what you are handed will not come back. Check on a widening backoff while waiting.",
+		run: async (client, [id]) => {
+			const r = await client.checkNotifications(id);
+			return {
+				json: r,
+				text: r.notifications.length
+					? r.notifications
+							.map(
+								(n) =>
+									`${n.highlight_count ? "🔔 " : ""}[${n.room.name}] ${n.notification_count} new\n${n.messages.map((m) => `  ${m.author_name}: ${m.summary}`).join("\n")}`,
+							)
+							.join("\n")
+					: "(nothing new)",
+			};
+		},
+	},
+	{
 		name: "skill",
 		usage: "salon skill",
 		doc: "Print a skill file documenting Salon and this CLI.",
