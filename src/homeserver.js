@@ -28,16 +28,21 @@ export const startHomeserver = async ({ bin, dataDir, serverName, regToken, port
 	// A fresh database mints a one-time console token and the configured token
 	// stays dead until someone registers with it — so the console output is not
 	// just logging, it is a credential handoff.
-	const child = spawn(bin, ["--config", configPath], { stdio: ["ignore", "pipe", "inherit"] });
+	const child = spawn(bin, ["--config", configPath], { stdio: ["ignore", "pipe", "pipe"] });
 	let bootstrapToken;
-	child.stdout.on("data", (d) => {
-		const text = d.toString();
-		process.stdout.write(text);
-		const m = text
-			.replace(/\x1b\[[0-9;]*m/g, "")
-			.match(/using the registration token\s+(\S+)/i);
-		if (m) bootstrapToken = m[1];
-	});
+	// The token has been observed on stderr, not stdout — scan both rather than
+	// betting on the homeserver's logging layout.
+	const scan = (stream, out) =>
+		stream.on("data", (d) => {
+			const text = d.toString();
+			out.write(text);
+			const m = text
+				.replace(/\x1b\[[0-9;]*m/g, "")
+				.match(/using the registration token\s+(\S+)/i);
+			if (m) bootstrapToken = m[1];
+		});
+	scan(child.stdout, process.stdout);
+	scan(child.stderr, process.stderr);
 	// One container, two processes: the shim fronts everything, so a dead
 	// homeserver is a dead app — exit and let the platform restart the machine.
 	child.on("exit", (code) => {
