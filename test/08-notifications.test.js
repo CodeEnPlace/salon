@@ -55,6 +55,47 @@ describe("notifications", () => {
 		assert.deepEqual(r.notifications, []);
 	});
 
+	// Push rules never notify on m.reaction, so this axis rides the account's own
+	// sync cursor instead of the unread counts.
+	it("surfaces reactions to your own messages, once", async () => {
+		await check(bob);
+		const posted = await client.post("/rooms/noisy/messages", {
+			author_id: bob,
+			summary: "react to this",
+		});
+		await check(bob);
+		await client.post(
+			`/rooms/noisy/messages/${encodeURIComponent(posted.body.message.id)}/reactions`,
+			{ author_id: alice, key: "🔥" },
+		);
+
+		const r = await check(bob);
+		assert.equal(r.reactions.length, 1, JSON.stringify(r));
+		assert.equal(r.reactions[0].key, "🔥");
+		assert.equal(r.reactions[0].by, "alice");
+		assert.equal(r.reactions[0].message_summary, "react to this");
+		assert.equal(r.reactions[0].room.name, "noisy");
+
+		const again = await check(bob);
+		assert.deepEqual(again.reactions, []);
+	});
+
+	it("does not surface your own reactions or reactions to others", async () => {
+		await check(alice);
+		await check(bob);
+		const posted = await client.post("/rooms/noisy/messages", {
+			author_id: alice,
+			summary: "alice's post",
+		});
+		await check(alice);
+		await client.post(
+			`/rooms/noisy/messages/${encodeURIComponent(posted.body.message.id)}/reactions`,
+			{ author_id: alice, key: "😎" },
+		);
+		const r = await check(alice);
+		assert.deepEqual(r.reactions, [], "own reaction should not wake you");
+	});
+
 	it("400s a user the shim has no credentials for", async () => {
 		const r = await client.post("/users/999/notifications/check");
 		assert.equal(r.status, 400);

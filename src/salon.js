@@ -378,22 +378,53 @@ export const createSalon = async ({
 		const account = tokenFor(author_id);
 		const filter = {
 			room: {
-				timeline: { limit: 1 },
+				timeline: { limit: 50, types: ["m.room.message", "m.reaction"] },
 				state: { types: [] },
 				ephemeral: { types: [] },
 			},
 			presence: { types: [] },
 			account_data: { types: [] },
 		};
-		const s = await matrix.sync(account.access_token, { timeout: 0, filter });
+		// The account's own sync cursor is what makes reactions checkable at all:
+		// push rules deliberately never notify on m.reaction, so the unread counts
+		// below are blind to them. Advancing the stored token is the ack.
+		const since = account.sync_since ?? undefined;
+		const s = await matrix.sync(account.access_token, { since, timeout: 0, filter });
+		db.prepare("UPDATE accounts SET sync_since = ? WHERE id = ?").run(
+			s.next_batch,
+			account.id,
+		);
 		const out = [];
+		const reactions = [];
 		for (const [roomId, data] of Object.entries(s.rooms?.join ?? {})) {
-			const count = data.unread_notifications?.notification_count ?? 0;
-			if (!count) continue;
 			// Rooms salon does not know (the homeserver's admin room, anything made
 			// outside the shim) have no salon identity to render.
 			const row = db.prepare("SELECT * FROM rooms WHERE room_id = ?").get(roomId);
 			if (!row) continue;
+
+			// A first-ever check has no cursor, so the timeline is arbitrary
+			// history — reactions are only trustworthy from the second check on.
+			if (since)
+				for (const ev of data.timeline?.events ?? []) {
+					if (ev.type !== "m.reaction" || ev.sender === account.mxid) continue;
+					const rel = ev.content?.["m.relates_to"];
+					if (rel?.rel_type !== "m.annotation" || !rel.event_id || !rel.key) continue;
+					const target = await matrix
+						.event(account.access_token, roomId, rel.event_id)
+						.catch(() => null);
+					if (target?.sender !== account.mxid) continue;
+					reactions.push({
+						room: roomView(row),
+						message_id: rel.event_id,
+						message_summary:
+							target.content?.["com.salon.summary"] ?? target.content?.body ?? null,
+						key: rel.key,
+						by: accountForMxid(ev.sender).name,
+					});
+				}
+
+			const count = data.unread_notifications?.notification_count ?? 0;
+			if (!count) continue;
 			const messages = (await read(row, { limit: Math.min(count + 5, 50) }))
 				.filter((m) => m.author_id !== account.id)
 				.slice(-count);
@@ -406,7 +437,7 @@ export const createSalon = async ({
 				messages,
 			});
 		}
-		return { notifications: out };
+		return { notifications: out, reactions };
 	};
 
 	const userMessages = async (author_id, limit = 50) => {

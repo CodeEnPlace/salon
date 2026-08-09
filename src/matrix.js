@@ -100,6 +100,13 @@ export const createMatrix = ({ url }) => {
 				{ token },
 			),
 
+		event: (token, roomId, eventId) =>
+			call(
+				"GET",
+				`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`,
+				{ token },
+			),
+
 		receipt: (token, roomId, eventId) =>
 			call(
 				"POST",

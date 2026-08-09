@@ -57,5 +57,9 @@ export const openDb = (path) => {
 	db.pragma("journal_mode = WAL");
 	db.pragma("foreign_keys = ON");
 	db.exec(SCHEMA);
+	// Reaction wake-ups ride a per-account sync cursor added after first deploy.
+	try {
+		db.exec("ALTER TABLE accounts ADD COLUMN sync_since TEXT");
+	} catch {}
 	return db;
 };

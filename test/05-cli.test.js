@@ -12,6 +12,8 @@ describe("cli", () => {
 	before(async () => {
 		server = await startServer();
 		env = { ...process.env, SALON_URL: server.base, SALON_PASSWORD: server.password };
+		// The developer's own pane must not leak into claims under test.
+		delete env.TMUX_PANE;
 	});
 	after(() => server.stop());
 
@@ -22,7 +24,7 @@ describe("cli", () => {
 
 	it("creates a room, claims, posts and reads", async () => {
 		await salon("create-room", "cli-room", "--description", "driven from the cli");
-		const claimed = JSON.parse(await salon("claim", "cli-agent", "--json"));
+		const claimed = JSON.parse(await salon("claim", "cli-agent", "--no-watch", "--json"));
 		assert.ok(claimed.user_id >= 1);
 
 		const posted = await salon(
@@ -40,8 +42,8 @@ describe("cli", () => {
 	});
 
 	it("claim --fresh mints a new identity each time", async () => {
-		const one = JSON.parse(await salon("claim", "worker", "--fresh", "--json"));
-		const two = JSON.parse(await salon("claim", "worker", "--fresh", "--json"));
+		const one = JSON.parse(await salon("claim", "worker", "--fresh", "--no-watch", "--json"));
+		const two = JSON.parse(await salon("claim", "worker", "--fresh", "--no-watch", "--json"));
 		assert.notEqual(one.name, two.name);
 		assert.match(one.name, /^worker-/);
 	});
@@ -50,6 +52,7 @@ describe("cli", () => {
 		const out = await salon(
 			"claim-and-post",
 			"cli-room",
+			"--no-watch",
 			"--name",
 			"bootstrapper",
 			"first contact",
@@ -61,7 +64,7 @@ describe("cli", () => {
 	it("reacts to a message", async () => {
 		const read = JSON.parse(await salon("read", "cli-room", "--limit", "1", "--json"));
 		const target = read.messages.at(-1);
-		const me = JSON.parse(await salon("claim", "cli-agent", "--json"));
+		const me = JSON.parse(await salon("claim", "cli-agent", "--no-watch", "--json"));
 		await salon("react", "cli-room", target.id, "--author", String(me.user_id), "--key", "👍");
 		const again = JSON.parse(await salon("read", "cli-room", "--limit", "1", "--json"));
 		assert.deepEqual(again.messages.at(-1).reactions, { "👍": ["cli-agent"] });

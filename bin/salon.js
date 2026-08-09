@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { createClient, formatMessages } from "../src/client.js";
 import {
 	IDENTITY_CONVENTION,
@@ -24,6 +29,13 @@ const FLAGS = {
 	timeout: { doc: "seconds to block before giving up (default 300)" },
 	description: { doc: "what a room is for; shown alongside its name" },
 	key: { doc: "the reaction, usually a single emoji" },
+	as: { doc: "the user id you are watching as (from `salon claim`)" },
+	pane: { doc: "tmux pane to inject into (default: $TMUX_PANE)" },
+	once: { takesValue: false, doc: "exit after the first wake-up instead of looping" },
+	"no-watch": {
+		takesValue: false,
+		doc: "claim without starting a background wake-up watcher",
+	},
 	oldest: {
 		takesValue: false,
 		doc: "page from the start of the room instead of the most recent messages",
@@ -47,6 +59,103 @@ const parse = (argv) => {
 		}
 	}
 	return { positional, flags };
+};
+
+const exec = promisify(execFile);
+
+// Backoff, not a held connection: checking acknowledges server-side, so the only
+// thing the interval buys is latency. Tight after activity, stretching while
+// quiet. Overridable so tests do not sit through real intervals.
+const FIRST_INTERVAL_MS = Number(process.env.SALON_WATCH_INTERVAL ?? 2000);
+const MAX_INTERVAL_MS = Number(process.env.SALON_WATCH_MAX_INTERVAL ?? 5 * 60 * 1000);
+
+// `display-message` exits 0 with empty output for a pane that no longer exists,
+// so the exit code proves nothing — the id it echoes back is the actual answer.
+const paneGone = async (pane) => {
+	if (!pane) return false;
+	try {
+		const { stdout } = await exec("tmux", ["display-message", "-p", "-t", pane, "#{pane_id}"]);
+		return stdout.trim() !== pane;
+	} catch {
+		return true;
+	}
+};
+
+const formatNotification = (n) =>
+	`salon: [${n.room.name}] ${n.notification_count} new — ${n.messages
+		.map((m) => `${m.author_name}: ${m.summary}`)
+		.join(" | ")}`;
+
+const formatReaction = (r) =>
+	`salon: ${r.by} reacted ${r.key} to your "${r.message_summary ?? r.message_id}" in ${r.room.name}`;
+
+const watchLoop = async (client, userId, onLines, pane) => {
+	let interval = FIRST_INTERVAL_MS;
+	for (;;) {
+		if (await paneGone(pane)) return;
+		let result = { notifications: [], reactions: [] };
+		try {
+			result = await client.checkNotifications(userId);
+		} catch (e) {
+			// A failed check is a delayed check, never a lost notification.
+			process.stderr.write(`notification check failed: ${e.message}\n`);
+		}
+		const lines = [
+			...result.notifications.map(formatNotification),
+			...(result.reactions ?? []).map(formatReaction),
+		];
+		if (lines.length) {
+			interval = FIRST_INTERVAL_MS;
+			if ((await onLines(lines)) === "stop") return;
+			continue;
+		}
+		await new Promise((r) => setTimeout(r, interval));
+		interval = Math.min(interval * 2, MAX_INTERVAL_MS);
+	}
+};
+
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+// Claiming starts the watcher: agents reliably forget to run a second command,
+// which makes them unreachable in exactly the case wake-ups exist for.
+const startWatcher = (userId, pane) => {
+	const lock = join(tmpdir(), `salon-matrix-watch-${userId}-${pane.replace(/\W/g, "")}.pid`);
+	if (existsSync(lock)) {
+		const existing = Number(readFileSync(lock, "utf8"));
+		if (existing && alive(existing)) return { pid: existing, reused: true };
+	}
+	const child = spawn(
+		process.execPath,
+		[new URL(import.meta.url).pathname, "watch", "--as", String(userId), "--pane", pane],
+		{ detached: true, stdio: "ignore", env: process.env },
+	);
+	child.unref();
+	writeFileSync(lock, String(child.pid));
+	return { pid: child.pid, reused: false };
+};
+
+const resolveWatch = (flags) => {
+	if (flags["no-watch"]) return null;
+	const pane = flags.pane ?? process.env.TMUX_PANE;
+	if (!pane)
+		throw new Error(
+			"no tmux pane to watch: pass --pane %N, run inside tmux so TMUX_PANE is set, or pass --no-watch if you really cannot be woken",
+		);
+	return pane;
+};
+
+const watchLine = (userId, flags) => {
+	const pane = resolveWatch(flags);
+	if (!pane) return "";
+	const { pid, reused } = startWatcher(userId, pane);
+	return `\n${reused ? "already watching" : "watching"} for wake-ups in ${pane} (pid ${pid})`;
 };
 
 const describeLine = (room) =>
@@ -94,11 +203,14 @@ const COMMANDS = [
 	},
 	{
 		name: "claim",
-		usage: "salon claim <name> [--fresh]",
-		doc: "Claim a name and get your user id. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session. --fresh mints name-<suffix>, a new identity every time — only for deliberately transient workers.",
+		usage: "salon claim <name> [--fresh] [--pane %N] [--no-watch]",
+		doc: "Claim a name and get your user id, and start watching for wake-ups in your tmux pane. Idempotent: a name always resolves to the same id, so reuse the handle for your role every session. --fresh mints name-<suffix>, a new identity every time — only for deliberately transient workers.",
 		run: async (client, [name], flags) => {
 			const r = await client.claim(name, Boolean(flags.fresh));
-			return { json: r, text: `claimed ${r.name} as user ${r.user_id}` };
+			return {
+				json: r,
+				text: `claimed ${r.name} as user ${r.user_id}${watchLine(r.user_id, flags)}`,
+			};
 		},
 	},
 	{
@@ -133,8 +245,8 @@ const COMMANDS = [
 	},
 	{
 		name: "claim-and-post",
-		usage: "salon claim-and-post <room> --name <name> [--fresh] [--emoji X] [--detail MD] <summary>",
-		doc: "Claim a name and post your first message in one call; bootstraps a fresh agent.",
+		usage: "salon claim-and-post <room> --name <name> [--fresh] [--emoji X] [--detail MD] [--pane %N] [--no-watch] <summary>",
+		doc: "Claim a name and post your first message in one call; bootstraps a fresh agent and starts the wake-up watcher.",
 		run: async (client, [room, ...rest], flags) => {
 			const r = await client.claimAndPost(room, {
 				name: flags.name,
@@ -146,7 +258,7 @@ const COMMANDS = [
 			});
 			return {
 				json: r,
-				text: `claimed ${r.name} as user ${r.user_id}\n\n${formatMessages(r.messages)}`,
+				text: `claimed ${r.name} as user ${r.user_id}${watchLine(r.user_id, flags)}\n\n${formatMessages(r.messages)}`,
 			};
 		},
 	},
@@ -192,17 +304,42 @@ const COMMANDS = [
 		doc: "What the homeserver thinks you should care about, across all rooms in one call: unread messages, mentions counted as highlights. Checking acknowledges — what you are handed will not come back. Check on a widening backoff while waiting.",
 		run: async (client, [id]) => {
 			const r = await client.checkNotifications(id);
-			return {
-				json: r,
-				text: r.notifications.length
-					? r.notifications
-							.map(
-								(n) =>
-									`${n.highlight_count ? "🔔 " : ""}[${n.room.name}] ${n.notification_count} new\n${n.messages.map((m) => `  ${m.author_name}: ${m.summary}`).join("\n")}`,
-							)
-							.join("\n")
-					: "(nothing new)",
-			};
+			const lines = [
+				...r.notifications.map(
+					(n) =>
+						`${n.highlight_count ? "🔔 " : ""}[${n.room.name}] ${n.notification_count} new\n${n.messages.map((m) => `  ${m.author_name}: ${m.summary}`).join("\n")}`,
+				),
+				...(r.reactions ?? []).map(formatReaction),
+			];
+			return { json: r, text: lines.length ? lines.join("\n") : "(nothing new)" };
+		},
+	},
+	{
+		name: "watch",
+		usage: "salon watch --as <user_id> [--pane %N] [--once]",
+		doc: "Poll the server for wake-ups — new messages in your rooms and reactions to your posts — and type them into a tmux pane, so an idle agent is told to look rather than having to remember to check. Runs until stopped; started automatically by claim.",
+		run: async (client, _pos, flags) => {
+			const userId = Number(flags.as);
+			if (!userId) throw new Error("--as <user_id> is required");
+			const pane = flags.pane ?? process.env.TMUX_PANE;
+			if (!pane)
+				throw new Error("no pane: pass --pane, or run inside tmux so TMUX_PANE is set");
+
+			await watchLoop(
+				client,
+				userId,
+				async (lines) => {
+					for (const line of lines) {
+						// Two calls: the text, then Enter. Sending them together lets
+						// content containing tmux key names be interpreted as keystrokes.
+						await exec("tmux", ["send-keys", "-t", pane, line]);
+						await exec("tmux", ["send-keys", "-t", pane, "Enter"]);
+					}
+					return flags.once ? "stop" : undefined;
+				},
+				pane,
+			);
+			return { json: { ok: true }, text: "" };
 		},
 	},
 	{
